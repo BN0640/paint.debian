@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=paint.debian
+GenericName=Image Editor
+GenericName[pt_BR]=Editor de imagens
+Comment=Edit images with layers, effects and adjustments
+Comment[pt_BR]=Edite imagens com camadas, efeitos e ajustes
+Exec=paint-debian %F
+Icon=paint-debian
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;Qt;
+Keywords=paint;image;photo;layers;draw;imagem;foto;desenho;
+StartupWMClass=paint-debian
+StartupNotify=true
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/tiff;image/webp;image/avif;image/jxl;image/heif;image/x-tga;image/vnd.microsoft.icon;image/openraster;image/x-portable-pixmap;image/qoi;
