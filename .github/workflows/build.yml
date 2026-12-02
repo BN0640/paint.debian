@@ -1,0 +1,39 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Instalar dependências
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ make dpkg-dev qt6-base-dev qt6-svg-plugins \
+            qt6-image-formats-plugins fonts-dejavu-core ca-certificates git
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: make -j"$(nproc)"
+      - name: Testar
+        run: make check
+      - name: Empacotar
+        run: make deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-debian-deb
+          path: dist/*.deb
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb
+          generate_release_notes: true

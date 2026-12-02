@@ -1,20 +1,36 @@
+<div align="center">
+
+<img src="docs/icone.svg" alt="Ícone do paint.debian" width="112">
+
 # paint.debian
 
-Editor de imagens para Debian com a disposição, as ferramentas e os atalhos do paint.net. Foi escrito do zero em C++ e Qt 6, com interface em inglês.
+**Editor de imagens para Debian com a cara, as ferramentas e os atalhos do paint.net.**
 
-![Captura de tela](docs/captura.png)
+Escrito do zero em C++17 e Qt 6. Interface em inglês.
 
-É um projeto independente. Não usa código nem ícones do paint.net, e não tem vínculo com a dotPDN LLC nem com o Projeto Debian. Licença MIT.
+[![build](https://github.com/BN0640/paint.debian/actions/workflows/build.yml/badge.svg)](https://github.com/BN0640/paint.debian/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/BN0640/paint.debian?label=vers%C3%A3o)](https://github.com/BN0640/paint.debian/releases/latest)
+[![licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+![Debian 13](https://img.shields.io/badge/Debian-13%20trixie-A81D33?logo=debian&logoColor=white)
+![Qt 6](https://img.shields.io/badge/Qt-6-41CD52?logo=qt&logoColor=white)
+
+[Instalar](#instalar) · [Recursos](#recursos) · [Compilar](#compilar) · [Diferenças do paint.net](#diferenças-em-relação-ao-paintnet)
+
+<img src="docs/captura.png" alt="Captura de tela do paint.debian" width="860">
+
+</div>
 
 ## Instalar
 
+Baixe o `.deb` da [versão mais recente](https://github.com/BN0640/paint.debian/releases/latest) e instale:
+
 ```bash
-sudo apt install ./dist/paint-debian_1.0.2_amd64.deb
+sudo apt install ./paint-debian_*_amd64.deb
 ```
 
-Para remover: `sudo apt remove paint-debian`.
+Ele aparece no menu de aplicativos como **paint.debian**. Para remover: `sudo apt remove paint-debian`.
 
-## O que tem
+## Recursos
 
 - **19 ferramentas:** seleções (retângulo, laço, elipse e varinha), mover pixels e mover seleção, balde, gradiente, pincel, borracha, lápis, conta-gotas, carimbo, recolorir, texto, linha/curva, 29 formas, zoom e mão.
 - **Edição ao vivo:** formas, linhas, gradientes, texto, balde e varinha continuam ajustáveis até você clicar em **Finish**. O Ctrl+Z desfaz um ajuste por vez.
@@ -54,6 +70,7 @@ Depois:
 
 ```bash
 make -j$(nproc)
+build/paint-debian
 ```
 
 | Comando | O que faz |
@@ -79,3 +96,7 @@ make -j$(nproc)
 | `src/app`, `src/icons` | Opções, tema e ícones em SVG |
 
 Para criar um efeito, acrescente uma entrada em `buildEffects()`, em `src/effects.cpp`. O menu e o diálogo são criados automaticamente.
+
+## Licença
+
+[MIT](LICENSE). É um projeto independente: não usa código, ícones nem outros arquivos do paint.net, e não tem vínculo com a dotPDN LLC nem com o Projeto Debian.
