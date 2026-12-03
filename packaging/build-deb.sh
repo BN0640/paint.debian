@@ -85,3 +85,14 @@ CTL
 find "$root" -type d -exec chmod 755 {} +
 mkdir -p dist
 dpkg-deb --root-owner-group -Zxz --build "$root" "dist/paint-debian_${VERSION}_${ARCH}.deb"
+
+# Cópia opcional para uma pasta de releases local (por exemplo, uma pasta
+# sincronizada entre PCs). O caminho fica em .release-dir, fora do Git.
+if [ -f .release-dir ]; then
+    dest=$(head -n1 .release-dir)
+    if [ -d "$dest" ]; then
+        rm -f "$dest"/paint-debian_*_"$ARCH".deb
+        cp "dist/paint-debian_${VERSION}_${ARCH}.deb" "$dest/"
+        echo "Copiado para $dest"
+    fi
+fi
