@@ -309,8 +309,9 @@ bool Document::commit(const QString &name, const QString &icon) {
     it.after = s;
     before_.reset();
 
+    const bool selCh = !(it.before.sel == it.after.sel);
     bool meta = it.before.size != it.after.size || it.before.layers.size() != it.after.layers.size() ||
-                !(it.before.sel == it.after.sel) || it.before.dpi != it.after.dpi;
+                it.before.dpi != it.after.dpi;
     constexpr int T = 128;
     for (int bi0 = 0; bi0 < it.before.layers.size(); ++bi0) {
         Layer &b = it.before.layers[bi0];
@@ -348,14 +349,16 @@ bool Document::commit(const QString &name, const QString &icon) {
         a.img = QImage();
         b.img = QImage();
     }
-    if (!meta && it.patches.empty()) return false;
+    if (!meta && !selCh && it.patches.empty()) return false;
+    it.content = meta || !it.patches.empty();
     for (const DocState *st : {&it.before, &it.after}) {
         for (const Layer &l : st->layers) it.bytes += l.img.sizeInBytes();
         it.bytes += st->sel.mask.sizeInBytes();
     }
 
+    // Ao descartar o refazer, o ponto salvo só sobrevive se até ele só mudou a seleção.
+    if (savedPos_ > pos_) savedPos_ = onlySelection(pos_, savedPos_) ? pos_ : -1;
     items_.resize(size_t(pos_));
-    if (savedPos_ > pos_) savedPos_ = -1;
     items_.push_back(std::move(it));
     ++pos_;
     // Limite de memória: descarta os passos mais antigos.
@@ -404,6 +407,14 @@ void Document::jumpTo(int pos) {
     emit selectionChanged();
     emit historyChanged();
 }
+
+bool Document::onlySelection(int a, int b) const {
+    if (a > b) std::swap(a, b);
+    if (a < 0 || b > int(items_.size())) return false;
+    for (int i = a; i < b; ++i) if (items_[size_t(i)].content) return false;
+    return true;
+}
+bool Document::isDirty() const { return savedPos_ < 0 || !onlySelection(savedPos_, pos_); }
 
 void Document::markSaved() { savedPos_ = pos_; emit historyChanged(); }
 

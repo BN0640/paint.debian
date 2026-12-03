@@ -115,6 +115,11 @@ void MainWindow::buildUi() {
     stHelp_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     sb->addWidget(stIcon_);
     sb->addWidget(stHelp_, 1);
+    stRec_ = new QLabel(sb);
+    stRec_->setStyleSheet("QLabel{color:#e03131;font-weight:bold;padding:0 6px}");
+    stRec_->setToolTip("Recording a macro. Stop it in Macros > Stop Recording (Ctrl+Alt+R).");
+    stRec_->hide();
+    sb->addPermanentWidget(stRec_);
     stSel_ = lbl("", 10, "Selection position and size");
     stSize_ = lbl("size", 80, "Image size");
     stPos_ = lbl("position", 80, "Cursor position");
@@ -176,6 +181,15 @@ void MainWindow::buildUi() {
     connect(layersP_->down, &QToolButton::clicked, this, [this] { moveLayer(doc()->s.active, doc()->s.active - 1); });
     connect(layersP_->props, &QToolButton::clicked, this, [this] { layerProps(doc()->s.active); });
     connect(strip_, &ImageStrip::chosen, this, &MainWindow::setCurrent);
+    connect(strip_, &ImageStrip::moveRequested, this, [this](int from, int to) {
+        App::get()->stripSort = 0; // arrastar volta para a ordem manual
+        moveDocument(from, to);
+    });
+    connect(strip_, &ImageStrip::sortRequested, this, [this](int mode) {
+        App::get()->stripSort = mode;
+        App::get()->save();
+        sortDocuments();
+    });
     connect(strip_, &ImageStrip::closeRequested, this, [this](int i) { closeDocument(i); });
     connect(canvas(), &Canvas::viewChanged, this, &MainWindow::updateStatus);
     connect(canvas(), &Canvas::mouseMoved, this, [this](const QPointF &p, bool in) {
@@ -264,24 +278,19 @@ void MainWindow::buildMenus() {
         {"Subtract", "sel-subtract", SelMode::Subtract}, {"Intersect", "sel-intersect", SelMode::Intersect}, {"Invert (\"xor\")", "sel-invert", SelMode::Invert}};
     for (const auto &e : pm) { const SelMode md = e.md; act(ps, e.n, e.ic, "", [this, md] { pasteSelection(md); }); }
     m->addSeparator();
-    act(m, "Erase Selection", "erase-sel", "Del", [this] { eraseSelection("Erase Selection", "erase-sel"); });
+    act(m, "Erase Selection", "erase-sel", "Del", [this] { eraseSelection("Erase Selection", "erase-sel"); record("erase"); });
     act(m, "Fill Selection", "fill-sel", "Backspace", [this] { fillSelection(); });
     act(m, "Invert Selection", "invertsel", "Ctrl+I", [this] {
-        edit("Invert Selection", "invertsel", [](Document *d) {
-            QPainterPath p;
-            p.addRect(d->rect());
-            d->setSelection(Selection::fromPath(p, false).combined(d->s.sel, SelMode::Subtract, d->rect()));
-        });
+        edit("Invert Selection", "invertsel", opInvertSelection);
+        record("invert-selection");
     });
     act(m, "Select All", "selectall", "Ctrl+A", [this] {
-        edit("Select All", "selectall", [](Document *d) {
-            QPainterPath p;
-            p.addRect(d->rect());
-            d->setSelection(Selection::fromPath(p, false));
-        });
+        edit("Select All", "selectall", opSelectAll);
+        record("select-all");
     });
     QAction *aDesel = act(m, "Deselect", "deselect", "Ctrl+D", [this] {
         edit("Deselect", "deselect", [](Document *d) { d->setSelection({}); });
+        record("deselect");
     });
 
     // ------------------------------------------------------------ View
@@ -321,27 +330,22 @@ void MainWindow::buildMenus() {
     act(m, "Resize...", "resize", "Ctrl+R", [this] { resizeImage(); });
     act(m, "Canvas Size...", "canvassize", "Ctrl+Shift+R", [this] { canvasSize(); });
     m->addSeparator();
-    auto rot = [](int deg) { return [deg](const QImage &i) { return toArgb(i.transformed(QTransform().rotate(deg))); }; };
-    auto flip = [](bool h) { return [h](const QImage &i) { return i.mirrored(h, !h); }; };
-    act(m, "Flip Horizontal", "fliph", "", [=, this] { mapLayers("Flip Image Horizontal", "fliph", flip(true)); });
-    act(m, "Flip Vertical", "flipv", "", [=, this] { mapLayers("Flip Image Vertical", "flipv", flip(false)); });
+    auto flip = [this](const QString &name, bool h, bool only) {
+        edit(name, h ? "fliph" : "flipv", [=](Document *d) { opFlip(d, h, only); });
+        record(QString("%1 %2").arg(only ? "layer-flip" : "flip", h ? "horizontal" : "vertical"));
+    };
+    auto rot = [this](const QString &name, const QString &ic, int deg, bool only) {
+        edit(name, ic, [=](Document *d) { opRotate(d, deg, only); });
+        record(QString("%1 %2").arg(only ? "layer-rotate" : "rotate").arg(deg));
+    };
+    act(m, "Flip Horizontal", "fliph", "", [=] { flip("Flip Image Horizontal", true, false); });
+    act(m, "Flip Vertical", "flipv", "", [=] { flip("Flip Image Vertical", false, false); });
     m->addSeparator();
-    act(m, "Rotate 90° Clockwise", "rot-cw", "Ctrl+H", [=, this] { mapLayers("Rotate 90° Clockwise", "rot-cw", rot(90)); });
-    act(m, "Rotate 90° Counter-clockwise", "rot-ccw", "Ctrl+G", [=, this] { mapLayers("Rotate 90° Counter-clockwise", "rot-ccw", rot(270)); });
-    act(m, "Rotate 180°", "rot-180", "Ctrl+J", [=, this] { mapLayers("Rotate 180°", "rot-180", [](const QImage &i) { return i.mirrored(true, true); }); });
+    act(m, "Rotate 90° Clockwise", "rot-cw", "Ctrl+H", [=] { rot("Rotate 90° Clockwise", "rot-cw", 90, false); });
+    act(m, "Rotate 90° Counter-clockwise", "rot-ccw", "Ctrl+G", [=] { rot("Rotate 90° Counter-clockwise", "rot-ccw", 270, false); });
+    act(m, "Rotate 180°", "rot-180", "Ctrl+J", [=] { rot("Rotate 180°", "rot-180", 180, false); });
     m->addSeparator();
-    act(m, "Flatten", "flatten", "Ctrl+Shift+F", [this] {
-        edit("Flatten", "flatten", [](Document *d) {
-            Layer l = d->s.layers[0];
-            l.img = d->flattened(d->rect());
-            l.name = "Background";
-            l.visible = true;
-            l.opacity = 255;
-            l.mode = BlendMode::Normal;
-            d->s.layers = {l};
-            d->s.active = 0;
-        });
-    });
+    act(m, "Flatten", "flatten", "Ctrl+Shift+F", [this] { edit("Flatten", "flatten", opFlatten); record("flatten"); });
 
     // ------------------------------------------------------------ Layers
     m = menu_->addMenu("Layers");
@@ -354,9 +358,9 @@ void MainWindow::buildMenus() {
         if (!f.isEmpty()) importLayers(f);
     });
     m->addSeparator();
-    act(m, "Flip Layer Horizontal", "fliph", "", [=, this] { mapLayers("Flip Layer Horizontal", "fliph", flip(true), true); });
-    act(m, "Flip Layer Vertical", "flipv", "", [=, this] { mapLayers("Flip Layer Vertical", "flipv", flip(false), true); });
-    act(m, "Rotate Layer 180°", "rot-180", "", [=, this] { mapLayers("Rotate Layer 180°", "rot-180", [](const QImage &i) { return i.mirrored(true, true); }, true); });
+    act(m, "Flip Layer Horizontal", "fliph", "", [=] { flip("Flip Layer Horizontal", true, true); });
+    act(m, "Flip Layer Vertical", "flipv", "", [=] { flip("Flip Layer Vertical", false, true); });
+    act(m, "Rotate Layer 180°", "rot-180", "", [=] { rot("Rotate Layer 180°", "rot-180", 180, true); });
     act(m, "Rotate / Zoom...", "rotozoom", "Ctrl+Shift+Z", [this] { effect(rotateZoomEffect()); });
     acts_["Redo"]->setShortcuts({QKeySequence("Ctrl+Y")}); // Ctrl+Shift+Z é do Rotate / Zoom
     m->addSeparator();
@@ -388,6 +392,31 @@ void MainWindow::buildMenus() {
         act(t, e.name + (e.params.isEmpty() && e.dialog.isEmpty() ? "" : "..."), e.icon.isEmpty() ? "effect" : e.icon, e.shortcut, [this, ep] { effect(*ep); });
     }
 
+    // ------------------------------------------------------------ Macros
+    macroMenu_ = menu_->addMenu("Macros");
+    QAction *aRec = act(nullptr, "Record Macro", "macro-rec", "Ctrl+Alt+R", [this] {
+        if (recording_) stopRecording(); else startRecording();
+    }, false);
+    aRec->setCheckable(true);
+    act(nullptr, "Run Macro on All Open Images...", "macro", "", [this] {
+        const QStringList names = listMacros();
+        if (names.isEmpty()) { showMessage(this, QMessageBox::Information, "Macros", "There are no saved macros yet. Use Macros > Record Macro."); return; }
+        QInputDialog dlg(this);
+        dlg.setWindowTitle("Run Macro on All Open Images");
+        dlg.setLabelText("Macro:");
+        dlg.setComboBoxItems(names);
+        if (!execDialog(dlg)) return;
+        const QString n = dlg.textValue();
+        for (Document *d : std::as_const(docs_)) if (!runMacro(n, d)) break;
+        updateUi();
+    });
+    act(nullptr, "Open Macros Folder", "open", "", [] {
+        QDir().mkpath(macroDir());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(macroDir()));
+    }, false);
+    connect(macroMenu_, &QMenu::aboutToShow, this, &MainWindow::refreshMacros);
+    refreshMacros();
+
     // ------------------------------------------------------------ extras
     act(nullptr, "Settings...", "settings", "", [this] { SettingsDialog d(this); execDialog(d); }, false);
     act(nullptr, "Keyboard Shortcuts", "help", "F1", [this] {
@@ -402,6 +431,8 @@ void MainWindow::buildMenus() {
         row("Ctrl + wheel", "Zoom");
         row("Ctrl+Tab", "Next image");
         row("Enter / Esc", "Finish the current edit");
+        row("Drag a thumbnail", "Reorder the open images (right-click for sorting)");
+        row("Ctrl+Alt+1 to 9", "Run the saved macros, in the order of the Macros menu");
         for (auto it = acts_.begin(); it != acts_.end(); ++it)
             if (!it.value()->shortcut().isEmpty()) row(it.value()->shortcut().toString(QKeySequence::NativeText), QString(it.key()).remove("..."));
         t += "</table>";
@@ -467,6 +498,7 @@ void MainWindow::updateUi() {
     if (acts_.isEmpty() || tools_.isEmpty()) return;
     Document *d = doc();
     for (QAction *a : std::as_const(needDoc_)) a->setEnabled(d);
+    for (QAction *a : std::as_const(macroActs_)) a->setEnabled(d);
     Tool *t = tools_[int(toolId_)];
     const bool pend = t->pending();
     acts_["Undo"]->setEnabled(d && (pend || d->canUndo()));
@@ -509,6 +541,7 @@ void MainWindow::updateStatus() {
 void MainWindow::addDocument(Document *d) {
     d->setParent(this);
     connect(d, &Document::historyChanged, this, [this, d] {
+        if (recording_) { dropUndoneSteps(d); if (!inCommand_) recordSelection(d); }
         if (d != doc()) return;
         for (Tool *t : std::as_const(tools_)) t->documentReset();
         updateUi();
@@ -532,6 +565,44 @@ void MainWindow::setCurrent(int i) {
     for (Tool *t : std::as_const(tools_)) t->documentReset();
     if (!tools_.isEmpty()) tools_[int(toolId_)]->activate();
     canvas()->setFocus();
+    updateUi();
+}
+
+void MainWindow::moveDocument(int from, int to) {
+    if (from == to || qMin(from, to) < 0 || qMax(from, to) >= docs_.size()) return;
+    Document *c = doc();
+    docs_.move(from, to);
+    cur_ = int(docs_.indexOf(c));
+    updateUi();
+}
+
+void MainWindow::sortDocuments() {
+    const int mode = App::get()->stripSort;
+    if (mode == 0 || docs_.size() < 2) { updateUi(); return; }
+    QCollator col;
+    col.setNumericMode(true);
+    col.setCaseSensitivity(Qt::CaseInsensitive);
+    // Imagens sem arquivo ficam no fim, na ordem em que estão.
+    auto name = [](Document *d) { return d->path.isEmpty() ? d->title() : QFileInfo(d->path).fileName(); };
+    auto less = [&](Document *a, Document *b) {
+        if (a->path.isEmpty() != b->path.isEmpty()) return b->path.isEmpty();
+        if (a->path.isEmpty()) return false;
+        const QFileInfo fa(a->path), fb(b->path);
+        switch (mode) {
+        case 2: if (const int c = col.compare(fa.absolutePath(), fb.absolutePath())) return c < 0; break;
+        case 3: if (fa.lastModified() != fb.lastModified()) return fa.lastModified() > fb.lastModified(); break;
+        case 4: if (fa.lastModified() != fb.lastModified()) return fa.lastModified() < fb.lastModified(); break;
+        case 5: {
+            const qint64 pa = qint64(a->s.size.width()) * a->s.size.height(), pb = qint64(b->s.size.width()) * b->s.size.height();
+            if (pa != pb) return pa > pb;
+            break;
+        }
+        }
+        return col.compare(name(a), name(b)) < 0;
+    };
+    Document *c = doc();
+    std::stable_sort(docs_.begin(), docs_.end(), less);
+    cur_ = int(docs_.indexOf(c));
     updateUi();
 }
 
@@ -574,7 +645,7 @@ void MainWindow::openFiles(const QStringList &paths) {
         App::get()->addRecent(p);
         QSettings().setValue("lastDir", QFileInfo(p).absolutePath());
     }
-    updateUi();
+    sortDocuments();
 }
 
 void MainWindow::openDialog() {
@@ -632,7 +703,8 @@ bool MainWindow::save(Document *d) {
     const FileType *tp = typeForPath(d->path);
     // Nunca grava num formato diferente do indicado pela extensão.
     if (d->path.isEmpty() || !t || !tp || tp->fmt != t->fmt) return saveAs(d);
-    return writeDocument(d, d->path, *t);
+    return writeDocument(d, d->path, *t, false); // Ctrl+S grava direto, sem perguntar nada
+
 }
 
 bool MainWindow::saveAs(Document *d) {
@@ -658,15 +730,19 @@ bool MainWindow::saveAs(Document *d) {
             showMessage(this, QMessageBox::Question, "Save As", QString("\"%1\" already exists. Replace it?").arg(QFileInfo(path).fileName()), QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
             return false;
     }
-    return writeDocument(d, path, *t);
+    return writeDocument(d, path, *t, true);
 }
 
-bool MainWindow::writeDocument(Document *d, QString path, const FileType &t) {
+bool MainWindow::writeDocument(Document *d, QString path, const FileType &t, bool ask) {
     QVariantMap opts = t.options ? defaultSaveOptions(t.fmt) : QVariantMap();
     if (t.options) {
         const QVariantMap last = QSettings().value("save/" + t.fmt).toMap();
         for (auto it = opts.begin(); it != opts.end(); ++it) if (last.contains(it.key())) *it = last[it.key()];
         if (d->format == t.fmt && !d->saveOptions.isEmpty()) opts = d->saveOptions;
+    }
+    // Save As pergunta as opções e se pode achatar; o Save simples usa as últimas
+    // opções e grava a imagem achatada sem mexer nas camadas do documento.
+    if (t.options && ask) {
         QImage merged = d->flattened(d->rect());
         for (;;) {
             SaveConfigDialog dlg(merged, t, opts, this);
@@ -677,7 +753,7 @@ bool MainWindow::writeDocument(Document *d, QString path, const FileType &t) {
             break;
         }
     }
-    if (!t.layers && d->s.layers.size() > 1) {
+    if (ask && !t.layers && d->s.layers.size() > 1) {
         QMessageBox b(QMessageBox::Information, "Save", "This file type does not support layers, so the image must be flattened.\n\nTo keep the layers, save it as OpenRaster (.ora).", QMessageBox::NoButton, this);
         auto *f = b.addButton("Flatten", QMessageBox::AcceptRole);
         b.addButton("Cancel", QMessageBox::RejectRole);
@@ -701,7 +777,7 @@ bool MainWindow::writeDocument(Document *d, QString path, const FileType &t) {
     QSettings().setValue("lastDir", QFileInfo(path).absolutePath());
     App::get()->addRecent(path);
     d->markSaved();
-    updateUi();
+    sortDocuments();
     return true;
 }
 
@@ -730,20 +806,14 @@ void MainWindow::edit(const QString &name, const QString &ic, const std::functio
     const QSize old = d->s.size;
     d->begin();
     fn(d);
+    inCommand_ = true;
     d->commit(name, ic);
+    inCommand_ = false;
     if (d->s.size != old) emit d->sizeChanged();
     d->structure();
     emit d->selectionChanged();
 }
 
-void MainWindow::mapLayers(const QString &name, const QString &ic, const std::function<QImage(const QImage &)> &fn, bool only) {
-    edit(name, ic, [&](Document *d) {
-        if (only) { d->layer().img = fn(d->layer().img); return; }
-        for (Layer &l : d->s.layers) l.img = fn(l.img);
-        d->s.size = d->s.layers[0].img.size();
-        d->s.sel = Selection();
-    });
-}
 
 void MainWindow::undo() {
     if (!doc()) return;
@@ -792,15 +862,7 @@ void MainWindow::copy(bool merged) {
         p.addRect(d->rect());
         s = Selection::fromPath(p, false);
     }
-    QImage img = merged ? d->flattened(s.bounds) : d->layer().img.copy(s.bounds);
-    for (int y = 0; y < img.height(); ++y) {
-        QRgb *l = reinterpret_cast<QRgb *>(img.scanLine(y));
-        const uchar *m = s.mask.constScanLine(y);
-        for (int x = 0; x < img.width(); ++x) {
-            const int a = div255(qAlpha(l[x]) * m[x]);
-            l[x] = a ? (l[x] & 0xFFFFFF) | uint(a) << 24 : kTransparent;
-        }
-    }
+    const QImage img = opCopy(d, merged, nullptr);
     auto *md = new QMimeData;
     md->setImageData(img);
     md->setData(kSelMime, packSelection(s));
@@ -891,31 +953,12 @@ void MainWindow::paste(int where) {
 }
 
 void MainWindow::eraseSelection(const QString &name, const QString &ic) {
-    edit(name, ic, [](Document *d) {
-        QImage &img = d->layer().img;
-        const Selection s = d->s.sel;
-        const QRect r = s.isEmpty() ? d->rect() : s.bounds & d->rect();
-        for (int y = r.top(); y <= r.bottom(); ++y) {
-            QRgb *l = reinterpret_cast<QRgb *>(img.scanLine(y));
-            for (int x = r.left(); x <= r.right(); ++x) {
-                const int a = s.isEmpty() ? 0 : div255(qAlpha(l[x]) * (255 - s.at(x, y)));
-                l[x] = a ? (l[x] & 0xFFFFFF) | uint(a) << 24 : kTransparent;
-            }
-        }
-        if (!s.isEmpty()) d->s.sel = Selection();
-    });
+    edit(name, ic, opErase);
 }
 void MainWindow::fillSelection() {
-    edit("Fill Selection", "fill-sel", [](Document *d) {
-        QImage &img = d->layer().img;
-        const Selection s = d->s.sel;
-        const QRect r = s.isEmpty() ? d->rect() : s.bounds & d->rect();
-        const QRgb c = App::get()->primary;
-        for (int y = r.top(); y <= r.bottom(); ++y) {
-            QRgb *l = reinterpret_cast<QRgb *>(img.scanLine(y));
-            for (int x = r.left(); x <= r.right(); ++x) l[x] = lerpPixel(l[x], c, s.isEmpty() ? 255 : s.at(x, y));
-        }
-    });
+    const QRgb c = App::get()->primary;
+    edit("Fill Selection", "fill-sel", [c](Document *d) { opFill(d, c); });
+    record("fill " + colorArg(c));
 }
 void MainWindow::copySelection() {
     finish();
@@ -934,37 +977,30 @@ void MainWindow::pasteSelection(SelMode m) {
 void MainWindow::cropToSelection() {
     const Selection s = doc()->s.sel.clipped(doc()->rect());
     if (s.isEmpty()) return;
-    edit("Crop to Selection", "crop", [&](Document *d) {
-        for (Layer &l : d->s.layers) {
-            l.img = l.img.copy(s.bounds);
-            for (int y = 0; y < l.img.height(); ++y) {
-                QRgb *p = reinterpret_cast<QRgb *>(l.img.scanLine(y));
-                const uchar *m = s.mask.constScanLine(y);
-                for (int x = 0; x < l.img.width(); ++x) {
-                    if (m[x] == 255) continue;
-                    const int a = div255(qAlpha(p[x]) * m[x]);
-                    p[x] = a ? (p[x] & 0xFFFFFF) | uint(a) << 24 : kTransparent;
-                }
-            }
-        }
-        d->s.size = s.bounds.size();
-        d->s.sel = Selection();
-    });
+    QRect r;
+    const bool rect = selectionRect(s, &r);
+    edit("Crop to Selection", "crop", [&](Document *d) { opCrop(d, s); });
+    // Seleção retangular vira coordenadas; outras formas recortam a seleção gravada antes.
+    record(rect ? QString("crop %1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()) : QString("crop"));
 }
 void MainWindow::resizeImage() {
     finish();
     ResizeDialog dlg(doc()->s.size, doc()->s.dpi, false, 0, this);
     if (!execDialog(dlg) || (dlg.size() == doc()->s.size && dlg.dpi() == doc()->s.dpi)) return;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    edit("Resize", "resize", [&](Document *d) {
-        if (dlg.size() != d->s.size) {
-            for (Layer &l : d->s.layers) l.img = resampleImage(l.img, dlg.size(), dlg.resample());
-            d->s.sel = Selection();
-        }
-        d->s.size = dlg.size();
-        d->s.dpi = dlg.dpi();
-    });
+    const QSize old = doc()->s.size;
+    const double oldDpi = doc()->s.dpi;
+    edit("Resize", "resize", [&](Document *d) { opResize(d, dlg.size(), dlg.dpi(), dlg.resample()); });
     QApplication::restoreOverrideCursor();
+    // Proporção em porcentagem quando ela é exata, para a macro servir a imagens de outros tamanhos.
+    const QSize n = dlg.size();
+    QString line;
+    const double pw = 100.0 * n.width() / old.width(), ph = 100.0 * n.height() / old.height();
+    if (qAbs(pw - ph) < 1e-9 && qAbs(pw - qRound(pw * 100) / 100.0) < 1e-9 && n != old) line = QString("resize %1%").arg(QString::number(pw, 'g', 8));
+    else line = QString("resize %1 %2").arg(n.width()).arg(n.height());
+    line += " resample=" + resampleName(dlg.resample());
+    if (dlg.dpi() != oldDpi) line += " dpi=" + QString::number(dlg.dpi(), 'g', 8);
+    record(line);
 }
 void MainWindow::canvasSize() {
     finish();
@@ -973,31 +1009,18 @@ void MainWindow::canvasSize() {
     anchor_ = dlg.anchor();
     const QSize n = dlg.size(), o = doc()->s.size;
     if (n == o && dlg.dpi() == doc()->s.dpi) return;
-    const QPoint at((n.width() - o.width()) * (anchor_ % 3) / 2, (n.height() - o.height()) * (anchor_ / 3) / 2);
-    edit("Canvas Size", "canvassize", [&](Document *d) {
-        for (int i = 0; i < d->s.layers.size(); ++i) {
-            // A camada de fundo é completada com a cor secundária.
-            QImage img = newImage(n, i == 0 ? App::get()->secondary : kTransparent);
-            const QRect r = QRect(at, o) & img.rect();
-            for (int y = r.top(); y <= r.bottom(); ++y)
-                memcpy(img.scanLine(y) + r.x() * 4, d->s.layers[i].img.constScanLine(y - at.y()) + (r.x() - at.x()) * 4, size_t(r.width()) * 4);
-            d->s.layers[i].img = img;
-        }
-        d->s.size = n;
-        d->s.dpi = dlg.dpi();
-        d->s.sel = Selection();
-    });
+    const QRgb bg = App::get()->secondary;
+    const double oldDpi = doc()->s.dpi;
+    edit("Canvas Size", "canvassize", [&](Document *d) { opCanvasSize(d, n, dlg.dpi(), anchor_, bg); });
+    QString line = QString("canvas-size %1 %2 anchor=%3 background=%4").arg(n.width()).arg(n.height()).arg(anchorName(anchor_), colorArg(bg));
+    if (dlg.dpi() != oldDpi) line += " dpi=" + QString::number(dlg.dpi(), 'g', 8);
+    record(line);
 }
 
 // ================================================================ camadas
 void MainWindow::addLayer() {
-    edit("Add New Layer", "layer-add", [](Document *d) {
-        Layer l;
-        l.id = d->nextLayerId();
-        l.name = QString("Layer %1").arg(d->s.layers.size() + 1);
-        l.img = newImage(d->s.size, kTransparent);
-        d->s.layers.insert(++d->s.active, l);
-    });
+    edit("Add New Layer", "layer-add", opAddLayer);
+    record("layer-add");
 }
 void MainWindow::deleteLayer() {
     if (!doc() || doc()->s.layers.size() < 2) return;
@@ -1005,32 +1028,23 @@ void MainWindow::deleteLayer() {
         d->s.layers.removeAt(d->s.active);
         d->s.active = qMax(0, d->s.active - 1);
     });
+    record("layer-delete");
 }
 void MainWindow::duplicateLayer() {
-    edit("Duplicate Layer", "layer-dup", [](Document *d) {
-        Layer l = d->layer();
-        l.id = d->nextLayerId();
-        l.name += " copy";
-        d->s.layers.insert(++d->s.active, l);
-    });
+    edit("Duplicate Layer", "layer-dup", opDuplicateLayer);
+    record("layer-duplicate");
 }
 void MainWindow::mergeDown() {
     if (!doc() || doc()->s.active < 1) return;
-    edit("Merge Layer Down", "layer-merge", [](Document *d) {
-        const Layer up = d->layer();
-        if (up.visible) blendImage(d->s.layers[d->s.active - 1].img, up.img, {}, up.mode, up.opacity);
-        d->s.layers.removeAt(d->s.active);
-        --d->s.active;
-    });
+    edit("Merge Layer Down", "layer-merge", opMergeDown);
+    record("layer-merge-down");
 }
 void MainWindow::moveLayer(int from, int to) {
     Document *d = doc();
     if (!d || from == to || qMin(from, to) < 0 || qMax(from, to) >= d->s.layers.size()) return;
-    edit(to > from ? "Move Layer Up" : "Move Layer Down", to > from ? "layer-up" : "layer-down", [=](Document *q) {
-        const int activeId = q->layer().id;
-        q->s.layers.move(from, to);
-        q->s.active = q->indexOfLayer(activeId);
-    });
+    edit(to > from ? "Move Layer Up" : "Move Layer Down", to > from ? "layer-up" : "layer-down", [=](Document *q) { opMoveLayer(q, from, to); });
+    // Só o botão de subir/descer da camada ativa vira passo de macro.
+    if (from == d->s.active + (to > from ? -1 : 1) && qAbs(to - from) == 1) record(to > from ? "layer-move up" : "layer-move down");
 }
 void MainWindow::importLayers(QStringList files) {
     if (!doc()) { openFiles(files); return; }
@@ -1057,14 +1071,24 @@ void MainWindow::importLayers(QStringList files) {
     });
 }
 void MainWindow::toggleLayer(int i) {
+    const Layer before = doc()->s.layers[i];
     edit("Layer Visibility", "layer", [i](Document *d) { d->s.layers[i].visible = !d->s.layers[i].visible; });
+    record(layerPropsCommand(before, doc()->s.layers[i], i, doc()->s.active));
 }
 void MainWindow::layerProps(int i) {
     finish();
     Document *d = doc();
     d->begin();
+    const Layer before = d->s.layers[i];
     LayerDialog dlg(d, i, this);
-    if (execDialog(dlg)) { d->commit("Layer Properties", "layer-props"); updateUi(); }
+    if (execDialog(dlg)) {
+        inCommand_ = true;
+        d->commit("Layer Properties", "layer-props");
+        inCommand_ = false;
+        const QString line = layerPropsCommand(before, d->s.layers[i], i, d->s.active);
+        if (!line.isEmpty()) record(line);
+        updateUi();
+    }
     else d->cancelEdit();
 }
 
@@ -1083,6 +1107,7 @@ void MainWindow::effect(const Effect &fx) {
         res = dlg.result();
     }
     edit(fx.name, fx.icon.isEmpty() ? "effect" : fx.icon, [&](Document *q) { q->layer().img = res; });
+    record(effectCommand(fx, params), true);
     if (!fx.category.isEmpty()) { lastFx_ = fx.name; lastParams_ = params; }
     updateUi();
 }
@@ -1091,15 +1116,12 @@ void MainWindow::applyEffect(const Effect &fx, const QVariantMap &params) {
     if (!d) return;
     finish();
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    EffectCtx c;
-    c.src = d->layer().img;
-    c.sel = d->s.sel.isEmpty() ? d->rect() : d->s.sel.bounds & d->rect();
-    c.p = params;
-    c.primary = App::get()->primary;
-    c.secondary = App::get()->secondary;
-    const QImage res = runEffect(fx, c, d->s.sel);
-    edit(fx.name, fx.icon.isEmpty() ? "effect" : fx.icon, [&](Document *q) { q->layer().img = res; });
+    CommandCtx ctx;
+    ctx.primary = App::get()->primary;
+    ctx.secondary = App::get()->secondary;
+    edit(fx.name, fx.icon.isEmpty() ? "effect" : fx.icon, [&](Document *q) { opEffect(q, fx, params, ctx); });
     QApplication::restoreOverrideCursor();
+    record(effectCommand(fx, params), true);
     if (!fx.category.isEmpty()) { lastFx_ = fx.name; lastParams_ = params; updateUi(); }
 }
 
@@ -1153,4 +1175,152 @@ void MainWindow::dropEvent(QDropEvent *e) {
         if (r == open) openFiles(files);
         else if (r == layers) importLayers(files);
     });
+}
+
+// ================================================================ macros
+void MainWindow::refreshMacros() {
+    for (QAction *a : std::as_const(macroActs_)) { removeAction(a); a->deleteLater(); }
+    macroActs_.clear();
+    QMenu *m = macroMenu_;
+    m->clear();
+    QAction *aRec = acts_["Record Macro"];
+    aRec->setChecked(recording_);
+    aRec->setText(recording_ ? "Stop Recording" : "Record Macro");
+    m->addAction(aRec);
+    m->addSeparator();
+    const QStringList names = listMacros();
+    if (names.isEmpty()) m->addAction("(no saved macros)")->setEnabled(false);
+    QMenu *del = new QMenu("Delete Macro", m);
+    for (int i = 0; i < names.size(); ++i) {
+        const QString n = names[i];
+        auto *a = new QAction(icon("macro"), QString(n).replace('&', "&&"), this);
+        if (i < 9) a->setShortcut(QKeySequence(QString("Ctrl+Alt+%1").arg(i + 1)));
+        a->setToolTip(macroPath(n));
+        a->setEnabled(doc() != nullptr);
+        connect(a, &QAction::triggered, this, [this, n] { runMacro(n); });
+        addAction(a); // atalho ativo mesmo com o menu fechado
+        m->addAction(a);
+        macroActs_ << a;
+        del->addAction(QString(n).replace('&', "&&"), this, [this, n] {
+            if (showMessage(this, QMessageBox::Question, "Delete Macro", QString("Delete the macro \"%1\"?").arg(n), QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
+            QFile::remove(macroPath(n));
+            refreshMacros();
+        });
+    }
+    m->addSeparator();
+    m->addAction(acts_["Run Macro on All Open Images..."]);
+    m->addAction(acts_["Open Macros Folder"]);
+    del->setEnabled(!names.isEmpty());
+    m->addMenu(del);
+}
+
+void MainWindow::startRecording() {
+    finish();
+    rec_.clear();
+    recording_ = true;
+    recColors_ = false;
+    stRec_->setText("● REC");
+    stRec_->show();
+    refreshMacros();
+    statusBar()->showMessage("Recording: menu commands, adjustments, effects and rectangular selections are recorded. Brush strokes are not.", 8000);
+}
+
+QStringList MainWindow::recordedLines() const {
+    QStringList l;
+    for (const RecStep &r : rec_) l << r.line;
+    return l;
+}
+
+bool MainWindow::stopRecording(const QString &given) {
+    finish();
+    recording_ = false;
+    stRec_->hide();
+    refreshMacros();
+    const QStringList lines = recordedLines();
+    rec_.clear();
+    if (lines.isEmpty()) {
+        if (given.isEmpty()) showMessage(this, QMessageBox::Information, "Record Macro", "Nothing was recorded.\n\nMacros record menu commands, adjustments, effects and rectangular selections.");
+        return false;
+    }
+    QString name = given;
+    while (name.isEmpty()) {
+        QInputDialog dlg(this);
+        dlg.setWindowTitle("Save Macro");
+        dlg.setLabelText(QString("%1 step(s) recorded:\n\n%2\n\nMacro name:").arg(lines.size()).arg(lines.mid(0, 12).join('\n') + (lines.size() > 12 ? "\n..." : "")));
+        dlg.setTextValue(QString("Macro %1").arg(listMacros().size() + 1));
+        if (!execDialog(dlg)) return false;
+        name = dlg.textValue().trimmed();
+        if (name.isEmpty() || name.contains('/') || name.startsWith('.')) { name.clear(); continue; }
+        if (QFileInfo::exists(macroPath(name)) &&
+            showMessage(this, QMessageBox::Question, "Save Macro", QString("A macro named \"%1\" already exists. Replace it?").arg(name), QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
+            name.clear();
+    }
+    QString err;
+    if (!saveMacro(name, lines, &err)) { showMessage(this, QMessageBox::Warning, "Save Macro", err); return false; }
+    refreshMacros();
+    const int idx = int(listMacros().indexOf(name));
+    statusBar()->showMessage(QString("Macro \"%1\" saved%2.").arg(name, idx >= 0 && idx < 9 ? QString(", run it with Ctrl+Alt+%1").arg(idx + 1) : QString()), 8000);
+    return true;
+}
+
+void MainWindow::record(const QString &line, bool usesColors) {
+    Document *d = doc();
+    if (!recording_ || !d) return;
+    const QRgb p = App::get()->primary, s = App::get()->secondary;
+    if (usesColors && (!recColors_ || p != recPrimary_ || s != recSecondary_)) {
+        rec_ << RecStep{"colors " + colorArg(p) + " " + colorArg(s), d, d->historyPos()};
+        recColors_ = true;
+        recPrimary_ = p;
+        recSecondary_ = s;
+    }
+    rec_ << RecStep{line, d, d->historyPos()};
+}
+
+void MainWindow::recordSelection(Document *d) {
+    // Seleções feitas com as ferramentas entram como "select" quando são retângulos.
+    if (d != doc() || d->historyPos() == 0 || d->historyPos() != int(d->history().size())) return;
+    const Document::Item &it = d->history().back();
+    if (it.content || (!rec_.isEmpty() && rec_.last().doc == d && rec_.last().pos >= d->historyPos())) return;
+    QRect r;
+    if (d->s.sel.isEmpty()) rec_ << RecStep{"deselect", d, d->historyPos()};
+    else if (selectionRect(d->s.sel, &r))
+        rec_ << RecStep{QString("select %1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()), d, d->historyPos()};
+    else statusBar()->showMessage("Only rectangular selections are recorded in macros.", 5000);
+}
+
+void MainWindow::dropUndoneSteps(Document *d) {
+    while (!rec_.isEmpty() && rec_.last().doc == d && rec_.last().pos > d->historyPos()) rec_.removeLast();
+}
+
+bool MainWindow::runMacro(const QString &name, Document *d, bool quiet) {
+    if (!d) d = doc();
+    if (!d) return false;
+    finish();
+    QStringList lines;
+    QString err;
+    if (!loadMacro(name, &lines, &err)) { if (!quiet) showMessage(this, QMessageBox::Warning, "Macro", err); return false; }
+    CommandCtx ctx;
+    ctx.primary = App::get()->primary;
+    ctx.secondary = App::get()->secondary;
+    const QSize old = d->s.size;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    d->begin();
+    const bool ok = runCommands(d, lines, ctx, &err);
+    if (ok) {
+        // Durante a gravação, a macro entra como os passos dela.
+        if (recording_ && d == doc()) for (const QString &l : lines) if (!l.trimmed().isEmpty() && !l.trimmed().startsWith('#')) rec_ << RecStep{l.trimmed(), d, d->historyPos() + 1};
+        inCommand_ = true;
+        d->commit("Macro: " + name, "macro");
+        inCommand_ = false;
+    } else d->cancelEdit();
+    QApplication::restoreOverrideCursor();
+    if (d->s.size != old) emit d->sizeChanged();
+    d->structure();
+    emit d->selectionChanged();
+    if (!ok) {
+        if (!quiet) showMessage(this, QMessageBox::Warning, "Macro", QString("The macro \"%1\" stopped with an error on \"%2\".\n\n%3").arg(name, d->title(), err));
+        return false;
+    }
+    updateUi();
+    return true;
 }

@@ -13,10 +13,12 @@
 #include <QColorDialog>
 #include <QColorSpace>
 #include <QComboBox>
+#include <QCollator>
 #include <QCommandLineParser>
 #include <QCursor>
 #include <QDataStream>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -72,6 +74,10 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRandomGenerator>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
 #include <QScreen>
 #include <QScrollArea>

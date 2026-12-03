@@ -13,6 +13,8 @@ static const QHash<QString, QByteArray> &bodies() {
     {"open", "<path d='M1.5 13.5v-10h4l1.5 2h6v2' fill='#f3c14b' stroke='#b98612'/><path d='M1.5 13.5l2.5-6h11l-2.5 6z' fill='#ffdc7d' stroke='#b98612'/>"},
     {"save", "<path d='M1.5 1.5h11l2 2v11h-13z' fill='#3f8fdc' stroke='#1e5f9f'/><rect x='4' y='1.8' width='7' height='4.2' fill='#e8f2fb'/><rect x='8.2' y='2.5' width='1.6' height='2.8' fill='#1e5f9f'/><rect x='3.5' y='8.5' width='9' height='6' fill='#fff'/><path d='M5 10.5h6M5 12.5h6' stroke='#9ab' />"},
     {"saveas", "<path d='M1.5 1.5h11l2 2v11h-13z' fill='#3f8fdc' stroke='#1e5f9f'/><rect x='4' y='1.8' width='7' height='4.2' fill='#e8f2fb'/><rect x='3.5' y='8.5' width='9' height='6' fill='#fff'/><path d='M7 13.5l.7-2.2 5.5-5.5 1.5 1.5-5.5 5.5z' fill='#f6b73c' stroke='#8a5a00' stroke-width='.7'/>"},
+    {"macro-rec", "<circle cx='8' cy='8' r='5.5' fill='#e03131' stroke='#a61e1e'/><circle cx='6.5' cy='6.5' r='1.6' fill='#ff8787'/>"},
+    {"macro", "<rect x='1.5' y='2.5' width='13' height='11' rx='1.5' fill='#fff' stroke='#6b7785'/><path d='M6 5.2v5.6l4.6-2.8z' fill='#37b24d' stroke='#2b8a3e' stroke-width='.7'/>"},
     {"print", "<rect x='4' y='1.5' width='8' height='5' fill='#fff' stroke='#6b7785'/><rect x='1.5' y='5.5' width='13' height='6' rx='1' fill='#a9b4c0' stroke='#5a6673'/><rect x='4' y='9.5' width='8' height='5' fill='#fff' stroke='#6b7785'/><circle cx='12.6' cy='7.4' r='.8' fill='#37b24d'/>"},
     {"close", "<path d='M4 4l8 8M12 4l-8 8' " S "stroke-width='1.6'/>"},
     {"exit", "<path d='M9.5 2.5h-7v11h7' " S "/><path d='M6.5 8h8m-3-3l3 3-3 3' " BL "stroke-width='1.4'/>"},

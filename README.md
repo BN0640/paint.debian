@@ -37,11 +37,32 @@ Ele aparece no menu de aplicativos como **paint.debian**. Para remover: `sudo ap
 - **Camadas** com 14 modos de mesclagem, opacidade, arrastar para reordenar e Rotate / Zoom.
 - **13 ajustes e 40 efeitos**, com prévia ao vivo na imagem, limitada à seleção.
 - **Janelas flutuantes** Tools, History, Layers e Colors (F5 a F8), que grudam nas bordas e guardam a posição.
-- **Várias imagens abertas**, com miniaturas no topo. Abrir um arquivo reaproveita a janela que já está aberta.
+- **Várias imagens abertas**, com miniaturas no topo. Arraste uma miniatura para reordenar, ou clique com o botão direito para ordenar por nome, pasta, data ou tamanho. Abrir um arquivo reaproveita a janela que já está aberta.
+- **Macros:** **Macros > Record Macro** (Ctrl+Alt+R) grava comandos de menu, ajustes, efeitos, propriedades de camada e seleções retangulares. Cada macro salva vira um item do menu com atalho Ctrl+Alt+1 a 9 e um único passo no histórico.
+- **Ctrl+S sem perguntas:** grava por cima com as últimas opções do formato. As opções (qualidade do JPEG etc.) aparecem só no **Save As**.
+- **Só seleções não contam como edição:** selecionar, inverter ou tirar a seleção não marca a imagem como não salva.
 - **Temas** claro e escuro, réguas, grade de pixels e unidades em px, in e cm.
 - **Formatos:** PNG, JPEG, BMP, GIF, TIFF, WebP, TGA, ICO, AVIF, JPEG XL, HEIC e outros, conforme os plugins do Qt instalados. Para manter as camadas, salve em **OpenRaster (.ora)**, que também abre no GIMP e no Krita.
 
 Os atalhos estão no botão de ajuda (F1).
+
+## Linha de comando
+
+Com `-c` (comando) ou `-m` (macro), o paint.debian edita os arquivos e salva, sem abrir janela:
+
+```bash
+paint-debian -c "resize 50%" -c 'effect "Gaussian Blur" radius=4' -o pequenas/ *.jpg
+paint-debian -c "rotate 90; flip horizontal" -o virada.png foto.png
+paint-debian -m "Minha macro" --in-place foto.png
+paint-debian -c "crop 0 0 800 600" -o recorte.jpg --save-option quality=85 foto.png
+paint-debian -c "saturation 130; hue 15; brightness 10; contrast 5" -o vivas/ *.jpg
+paint-debian -c "layer-import logo.png 20 20; opacity 60; layer-props blend=multiply" -o com-logo.ora foto.png
+paint-debian -c "select 0 0 400 300; copy; paste-layer 400 0 name=Copia; alpha 50" -o montagem.png foto.png
+```
+
+Além de redimensionar, recortar, girar e virar, há comandos para camadas (`layer-add`, `layer-import`, `layer-select`, `layer-move`, `layer-props` com nome, opacidade, modo de mesclagem e visibilidade), área de transferência (`copy`, `cut`, `paste`, `paste-layer`), cores (`hue`, `saturation`, `lightness`, `brightness`, `contrast`) e transparência (`opacity` da camada, `alpha` dos pixels). Qualquer efeito também vale como comando, como `gaussian-blur radius=4` ou `sepia`.
+
+`--list-commands` mostra os comandos, `--list-effects` os efeitos com seus parâmetros e `--list-macros` as macros salvas. Uma macro é um arquivo de texto com um comando por linha, em `~/.local/share/paint-debian/macros/<nome>.macro` (**Macros > Open Macros Folder**). Dá para editá-la à mão ou passar o caminho de qualquer arquivo assim em `-m`.
 
 ## Diferenças em relação ao paint.net
 

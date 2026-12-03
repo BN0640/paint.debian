@@ -166,10 +166,14 @@ public:
 signals:
     void chosen(int index);
     void closeRequested(int index);
+    void moveRequested(int from, int to);    // arrastar uma miniatura
+    void sortRequested(int mode);            // menu do botão direito (veja App::stripSort)
 protected:
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
     void leaveEvent(QEvent *) override { hover_ = -1; update(); }
     void wheelEvent(QWheelEvent *) override;
     bool event(QEvent *) override;
@@ -179,6 +183,9 @@ private:
     QVector<QPointer<Document>> docs_;
     QHash<Document *, QPixmap> cache_;
     int cur_ = 0, hover_ = -1, scroll_ = 0;
+    int press_ = -1, dropAt_ = -1;   // arrasto: miniatura pega e posição de destino
+    QPoint pressPos_;
+    int dropIndex(QPoint p) const;
 };
 
 QImage thumbnail(const QImage &img, QSize box); // com xadrez sob a transparência

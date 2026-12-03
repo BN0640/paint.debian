@@ -3,6 +3,7 @@
 #include "mainwindow.h"
 #include "modal.h"
 #include <QShortcutEvent>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <cstdio>
 #include <unistd.h>
@@ -818,6 +819,234 @@ static void testModal() {
 }
 
 // Roda primeiro: estado de um aplicativo recém-aberto, com uma só imagem vazia.
+
+// Fecha as imagens destes arquivos sem perguntar nada.
+static void closeFiles(const QStringList &paths) {
+    auto *strip = W->findChild<ImageStrip *>();
+    for (int i = int(W->documents().size()) - 1; i >= 0; --i) {
+        Document *d = W->documents()[i];
+        if (!paths.contains(d->path)) continue;
+        d->markSaved();
+        emit strip->chosen(i);
+        W->triggerAction("Close");
+        drain();
+    }
+}
+
+// Ordenação das miniaturas: arrastar e menu do botão direito.
+static void testStrip() {
+    QTemporaryDir dir;
+    const QStringList names{"b10.png", "a2.png", "b9.png"};
+    const QStringList sizes{"30x30", "50x50", "10x10"};
+    QStringList paths;
+    for (int i = 0; i < 3; ++i) {
+        const QString p = dir.filePath(names[i]);
+        const QStringList wh = sizes[i].split('x');
+        photo({wh[0].toInt(), wh[1].toInt()}).save(p);
+        QFile f(p);
+        f.open(QIODevice::ReadWrite);
+        f.setFileTime(QDateTime::currentDateTime().addSecs(-1000 + i * 100), QFileDevice::FileModificationTime);
+        paths << p;
+    }
+    W->openFiles(paths);
+    auto order = [&] { // só as imagens deste teste; as sem arquivo ficam no fim
+        QStringList l;
+        for (Document *d : W->documents()) if (d->path.startsWith(dir.path())) l << QFileInfo(d->path).fileName();
+        return l.join(' ');
+    };
+    CHECK(order() == "b10.png a2.png b9.png");
+    auto *strip = W->findChild<ImageStrip *>();
+    Document *cur = D();
+    emit strip->sortRequested(1);
+    CHECK(order() == "a2.png b9.png b10.png" && D() == cur); // ordem natural, mantém a imagem atual
+    emit strip->sortRequested(3);
+    CHECK(order() == "b9.png a2.png b10.png");
+    emit strip->sortRequested(4);
+    CHECK(order() == "b10.png a2.png b9.png");
+    emit strip->sortRequested(5);
+    CHECK(order() == "a2.png b10.png b9.png");
+    // Uma imagem nova entra já na ordem escolhida
+    emit strip->sortRequested(1);
+    const QString c = dir.filePath("a10.png");
+    photo({20, 20}).save(c);
+    W->openFiles({c});
+    CHECK(order() == "a2.png a10.png b9.png b10.png" && D()->path == c);
+    // Arrastar a primeira para depois da terceira (com o mouse) volta ao modo manual
+    auto index = [&](const QString &n) { for (int i = 0; i < W->documents().size(); ++i) if (W->documents()[i]->path == dir.filePath(n)) return i; return -1; };
+    const int first = index("a2.png"), after = index("b9.png") + 1; // a2 vai para logo depois de b9
+    auto send = [&](QEvent::Type t, double x, Qt::MouseButtons bs) {
+        QMouseEvent e(t, QPointF(x, 30), strip->mapToGlobal(QPointF(x, 30)), Qt::LeftButton, bs, Qt::NoModifier);
+        QApplication::sendEvent(strip, &e);
+    };
+    QWheelEvent wh(QPointF(10, 30), strip->mapToGlobal(QPointF(10, 30)), {}, QPoint(0, 100000), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(strip, &wh); // rola até o começo
+    send(QEvent::MouseButtonPress, first * 62 + 30, Qt::LeftButton);
+    for (int k = 1; k <= 6; ++k) send(QEvent::MouseMove, first * 62 + 30 + k * (after - first) * 62 / 6.0 - 28, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, after * 62 + 2, Qt::NoButton);
+    CHECK(order() == "a10.png b9.png a2.png b10.png" && App::get()->stripSort == 0);
+    closeFiles(paths + QStringList{c});
+    App::get()->stripSort = 0;
+}
+
+// Linguagem de comandos (CLI e macros).
+static void testCommands() {
+    DocState st;
+    st.size = {200, 100};
+    Layer l;
+    l.name = "Background";
+    l.img = photo(st.size);
+    st.layers = {l};
+    Document d(st);
+    CommandCtx ctx;
+    QString err;
+    CHECK(splitCommand(R"(effect "Gaussian Blur" radius=4 x="a \"b\"")") == QStringList({"effect", "Gaussian Blur", "radius=4", "x=a \"b\""}));
+    CHECK(runCommands(&d, {"resize 50%", "# comentário", "", "rotate 90"}, ctx, &err) && d.s.size == QSize(50, 100));
+    CHECK(runCommand(&d, "resize 100 auto resample=nearest", ctx, &err) && d.s.size == QSize(100, 200));
+    CHECK(runCommand(&d, "canvas-size 120 220 anchor=top-left background=#00FF00", ctx, &err) && d.s.size == QSize(120, 220));
+    CHECK(d.compositeAt({115, 215}) == qRgb(0, 255, 0) && d.compositeAt({5, 5}) != qRgb(0, 255, 0));
+    CHECK(runCommand(&d, "select 10 10 20 20", ctx, &err) && d.s.sel.bounds == QRect(10, 10, 20, 20));
+    CHECK(runCommand(&d, "fill red", ctx, &err) && d.compositeAt({15, 15}) == qRgb(255, 0, 0) && d.compositeAt({5, 5}) != qRgb(255, 0, 0));
+    CHECK(runCommand(&d, "crop", ctx, &err) && d.s.size == QSize(20, 20) && d.s.sel.isEmpty());
+    CHECK(runCommands(&d, {"layer-add", "colors #0000FF", "fill", "layer-merge-down"}, ctx, &err) && d.s.layers.size() == 1 && d.compositeAt({3, 3}) == qRgb(0, 0, 255));
+    CHECK(runCommand(&d, "effect \"invert colors\"", ctx, &err) && d.compositeAt({3, 3}) == qRgb(255, 255, 0));
+    CHECK(runCommand(&d, "crop 5 5 10 8", ctx, &err) && d.s.size == QSize(10, 8));
+    // Camadas, área de transferência, cores e transparência
+    {
+        Document e(st);
+        CommandCtx c;
+        CHECK(runCommands(&e, {"select 0 0 50 40", "copy", "deselect", "paste-layer 100 50 name=Copia"}, c, &err));
+        CHECK(e.s.layers.size() == 2 && e.layer().name == "Copia" && e.s.active == 1 && e.s.sel.bounds == QRect(100, 50, 50, 40));
+        CHECK(e.layer().img.pixel(110, 60) == l.img.pixel(10, 10) && qAlpha(e.layer().img.pixel(10, 10)) == 0);
+        CHECK(runCommand(&e, "layer-props opacity=50% blend=\"color burn\" name=\"Meio termo\"", c, &err));
+        CHECK(e.layer().opacity == 128 && e.layer().mode == BlendMode::ColorBurn && e.layer().name == "Meio termo");
+        CHECK(runCommand(&e, "layer-props layer=bottom visible=false", c, &err) && !e.s.layers[0].visible && e.s.active == 1);
+        CHECK(runCommands(&e, {"layer-select \"meio termo\"", "layer-move bottom"}, c, &err) && e.s.layers[0].name == "Meio termo" && e.s.active == 0);
+        CHECK(runCommand(&e, "opacity 25", c, &err) && e.layer().opacity == 64);
+        CHECK(runCommands(&e, {"layer-select 2", "deselect", "cut", "paste 5 5"}, c, &err) && e.s.active == 1);
+        CHECK(e.layer().img.pixel(20, 20) == l.img.pixel(15, 15) && qAlpha(e.layer().img.pixel(2, 2)) == 0);
+        CHECK(runCommand(&e, "alpha 50", c, &err) && qAlpha(e.layer().img.pixel(5 + 20, 5 + 20)) == div255(qAlpha(l.img.pixel(20, 20)) * 128));
+        Document f(st), g(st);
+        CHECK(runCommands(&f, {"saturation 0", "hue 30", "brightness 10", "contrast -20", "lightness 5"}, c, &err));
+        CHECK(runCommands(&g, {"effect \"Hue / Saturation\" saturation=0", "effect \"hue/saturation\" hue=30", "brightness-contrast brightness=10",
+                               "effect \"Brightness / Contrast\" contrast=-20", "hue-saturation lightness=5"}, c, &err));
+        CHECK(f.flattened(f.rect()) == g.flattened(g.rect()) && f.flattened(f.rect()) != l.img);
+        CHECK(runCommand(&f, "gaussian-blur radius=3", c, &err) && runCommand(&f, "sepia", c, &err));
+        QTemporaryDir td;
+        const QString logo = td.filePath("logo.png");
+        photo({30, 20}).save(logo);
+        CHECK(runCommand(&f, "layer-import " + quoteArg(logo) + " 10 20", c, &err) && f.layer().name == "logo.png" && f.layer().img.pixel(10, 20) == photo({30, 20}).pixel(0, 0));
+        CHECK(!runCommand(&f, "layer-select Nada", c, &err) && err.contains("No layer"));
+        CHECK(!runCommand(&f, "layer-props blend=foo", c, &err) && err.contains("multiply"));
+        CHECK(!runCommand(&f, "opacity 150", c, &err));
+        CHECK(!runCommand(&f, "saturation 500", c, &err) && err.contains("between"));
+        CHECK(!runCommand(&f, "layer-import /nao/existe.png", c, &err));
+    }
+    // Erros dizem o que está errado e não mudam nada
+    const QSize keep = d.s.size;
+    CHECK(!runCommand(&d, "resize 50", ctx, &err) && err.contains("WIDTH HEIGHT"));
+    CHECK(!runCommand(&d, "blur", ctx, &err) && err.contains("Unknown command"));
+    CHECK(!runCommand(&d, "effect Nope", ctx, &err) && err.contains("Unknown effect"));
+    CHECK(!runCommand(&d, "effect \"Gaussian Blur\" radius=9999", ctx, &err) && err.contains("between"));
+    CHECK(!runCommand(&d, "layer-delete", ctx, &err));
+    CHECK(!runCommands(&d, {"flip h", "rotate 45"}, ctx, &err) && err.startsWith("Line 2"));
+    CHECK(d.s.size == keep);
+    // Ida e volta: a linha gravada reproduz o mesmo efeito
+    for (const Effect &fx : allEffects()) {
+        QVariantMap p = fx.defaults();
+        for (const Param &q : fx.params) {
+            if (q.kind == Param::Int || q.kind == Param::Double) p[q.id] = q.kind == Param::Int ? QVariant(int((q.min + q.max) / 2)) : QVariant((q.min * 3 + q.max) / 4);
+            if (q.kind == Param::Choice) p[q.id] = int(q.choices.size()) - 1;
+            if (q.kind == Param::Point) p[q.id] = QPointF(0.25, -0.5);
+            if (q.kind == Param::Bool) p[q.id] = !q.def;
+        }
+        if (fx.dialog == "curves") p = {{"rgb", true}, {"l", QVariantList{QPointF(0, 0), QPointF(255, 255)}}, {"r", QVariantList{QPointF(0, 30), QPointF(128, 90), QPointF(255, 255)}},
+                                        {"g", QVariantList{QPointF(0, 0), QPointF(255, 200)}}, {"b", QVariantList{QPointF(0, 0), QPointF(255, 255)}}};
+        if (fx.dialog == "levels") p = {{"inLow", QVariantList{10, 0, 0}}, {"inHigh", QVariantList{255, 240, 255}}, {"gamma", QVariantList{1.2, 1, 0.8}}, {"outLow", QVariantList{0, 0, 20}}, {"outHigh", QVariantList{255, 255, 255}}};
+        Document a(st), b(st);
+        CommandCtx c1, c2;
+        opEffect(&a, fx, p, c1);
+        const QString line = effectCommand(fx, p);
+        const bool ok = runCommand(&b, line, c2, &err);
+        if (!ok || a.flattened(a.rect()) != b.flattened(b.rect())) printf("  efeito não reproduz: %s  %s\n", qPrintable(line), qPrintable(err));
+        CHECK(ok && a.flattened(a.rect()) == b.flattened(b.rect()));
+    }
+}
+
+// Linha de comando de verdade: o binário edita e grava sem abrir janela.
+static void testCli() {
+    const QString bin = QCoreApplication::applicationDirPath() + "/paint-debian";
+    if (!QFileInfo::exists(bin)) { printf("  (sem %s)\n", qPrintable(bin)); return; }
+    QTemporaryDir dir;
+    const QString in = dir.filePath("foto.png"), out = dir.filePath("saida/");
+    photo({120, 80}).save(in);
+    auto run = [&](const QStringList &args, QString *outText = nullptr) {
+        QProcess p;
+        p.start(bin, args);
+        p.waitForFinished(60000);
+        if (outText) *outText = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError());
+        return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
+    };
+    QString text;
+    CHECK(run({"-c", "resize 50%; flip horizontal", "-c", "effect Sepia", "-o", out, in}) == 0);
+    CHECK(QImage(dir.filePath("saida/foto.png")).size() == QSize(60, 40));
+    CHECK(run({"-c", "rotate 90", "-o", dir.filePath("r.jpg"), "--save-option", "quality=50", in}) == 0 && QImage(dir.filePath("r.jpg")).size() == QSize(80, 120));
+    CHECK(run({"-c", "rotate 45", "-o", dir.filePath("x.png"), in}, &text) == 1 && text.contains("rotate takes") && !QFileInfo::exists(dir.filePath("x.png")));
+    CHECK(run({"-c", "flip h", in}, &text) == 2 && text.contains("--in-place"));
+    QFile mf(dir.filePath("m.macro"));
+    mf.open(QIODevice::WriteOnly);
+    mf.write("# teste\ncrop 0 0 40 40\nresize 200%\n");
+    mf.close();
+    CHECK(run({"-m", mf.fileName(), "-c", "rotate 180", "--in-place", "-q", in}, &text) == 0 && text.isEmpty() && QImage(in).size() == QSize(80, 80));
+    CHECK(run({"--list-effects"}, &text) == 0 && text.contains("Gaussian Blur") && text.contains("radius="));
+}
+
+// Gravar e repetir uma macro no app.
+static void testMacros() {
+    QTemporaryDir dir;
+    const QString a = dir.filePath("m1.png"), b = dir.filePath("m2.png");
+    photo({160, 120}).save(a);
+    photo({160, 120}).save(b);
+    W->openFiles({a});
+    App::get()->resetColors();
+    W->startRecording();
+    CHECK(W->isRecording());
+    act("Flip Horizontal");
+    W->selectTool(ToolId::RectSelect);
+    drag({20, 10}, {120, 90});
+    act("Rotate 180°");             // apaga a seleção: o crop usa coordenadas da seleção nova
+    drag({10, 10}, {110, 70});
+    act("Crop to Selection");
+    act("Invert Colors");
+    W->selectTool(ToolId::Paintbrush);
+    drag({10, 10}, {50, 50});       // pincel não entra na macro
+    act("Undo");
+    act("Rotate 90° Clockwise");
+    act("Undo");                    // desfazer tira o passo da macro
+    answer(true, [](QDialog *d) { d->findChild<QLineEdit *>()->setText("Fundo"); });
+    act("Layer Properties...");
+    const QStringList lines = W->recordedLines();
+    CHECK(lines == QStringList({"flip horizontal", "select 20 10 100 80", "rotate 180", "select 10 10 100 60", "crop 10 10 100 60", "colors #000000 #FFFFFF", "effect \"Invert Colors\"", "layer-props name=Fundo"}));
+    if (lines.size() != 8) printf("  gravado: %s\n", qPrintable(lines.join(" | ")));
+    const QImage expected = snap();
+    CHECK(W->stopRecording("Teste") && !W->isRecording() && listMacros().contains("Teste"));
+    W->openFiles({b});
+    CHECK(D()->path == b);
+    const int steps = int(D()->history().size());
+    QAction *m = nullptr;
+    for (QAction *x : W->findChildren<QAction *>()) if (x->text() == "Teste") m = x;
+    CHECK(m && m->shortcut() == QKeySequence("Ctrl+Alt+1")); // a macro vira uma ação do menu, com atalho
+    if (m) m->trigger();
+    CHECK(snap() == expected && int(D()->history().size()) == steps + 1 && D()->history().back().name == "Macro: Teste");
+    act("Undo");
+    CHECK(D()->s.size == QSize(160, 120));
+    // Macro com erro não muda a imagem
+    QString e;
+    CHECK(saveMacro("Ruim", {"flip h", "resize 0 0"}, &e));
+    const QImage keep = snap();
+    CHECK(!W->runMacro("Ruim", nullptr, true) && snap() == keep);
+    closeFiles({a, b});
+}
+
 static void testStartup() {
     QTemporaryDir dir;
     const QString a = dir.filePath("um é.png"), b = dir.filePath("dois.jpg");
@@ -852,19 +1081,40 @@ static void testStartup() {
     act("Previous Image");
     CHECK(D()->path == a && D()->isDirty());
 
-    // Salvar por cima, passando pelo diálogo de configuração
+    // Ctrl+S grava por cima direto, sem diálogo
     const QRgb painted = px(75, 75);
-    answer(true);
+    const int before = answered;
     act("Save");
-    CHECK(!D()->isDirty() && QImage(a).pixel(75, 75) == painted);
-    // Cancelar o salvamento mantém o arquivo e o aviso de não salvo
+    CHECK(!D()->isDirty() && QImage(a).pixel(75, 75) == painted && answered == before && !currentDialog());
+    // Selecionar e tirar a seleção não contam como edição
+    act("Select All");
+    CHECK(!D()->isDirty());
+    act("Deselect");
+    act("Undo");
+    act("Undo");
+    act("Redo");
+    CHECK(!D()->isDirty());
+    // Descartar o refazer de uma seleção mantém o ponto salvo
+    act("Invert Selection");
+    W->selectTool(ToolId::RectSelect);
+    drag({10, 10}, {40, 40});
+    CHECK(!D()->isDirty());
+    act("Deselect");
+    // Cancelar o Save As mantém o arquivo e o aviso de não salvo
+    W->selectTool(ToolId::Paintbrush);
     drag({150, 50}, {200, 100});
     const QDateTime mtime = QFileInfo(a).lastModified();
     answer(false);
-    act("Save");
+    act("Save As...");
     CHECK(D()->isDirty() && QFileInfo(a).lastModified() == mtime);
     act("Undo");
     CHECK(!D()->isDirty());
+    act("Select All");
+    act("Save");
+    act("Undo");
+    act("Invert Selection"); // descarta o refazer de uma seleção: continua salvo
+    CHECK(!D()->isDirty());
+    act("Deselect");
 
     // Fechar todas e usar a janela sem nenhuma imagem
     act("Close");
@@ -922,6 +1172,7 @@ static void testStartup() {
     D()->format = "bmp";
     act("Add New Layer");
     int asked = 0;
+    const int layers = int(D()->s.layers.size());
     QTimer poll;
     QObject::connect(&poll, &QTimer::timeout, W, [&] {
         if (auto *mb = qobject_cast<QMessageBox *>(currentDialog())) {
@@ -931,7 +1182,8 @@ static void testStartup() {
     poll.start(100);
     act("Save");
     poll.stop();
-    CHECK(asked == 1 && D()->s.layers.size() == 1 && !D()->isDirty() && QImage(D()->path).size() == D()->s.size);
+    // Ctrl+S não pergunta: grava a imagem achatada e mantém as camadas no editor
+    CHECK(asked == 0 && D()->s.layers.size() == layers && !D()->isDirty() && QImage(D()->path).size() == D()->s.size);
     W->saveWindowState();
     printf("diálogos respondidos: %d\n", answered);
 }
@@ -988,7 +1240,8 @@ int main(int argc, char **argv) {
     const QStringList args = app.arguments();
     const QString shots = args.size() > 1 && args[1] != "bench" ? args[1] : QString();
     struct { const char *n; void (*f)(); } ts[] = {{"início e diálogos", testStartup}, {"bloqueio por diálogo", testModal}, {"núcleo", testCore}, {"pintura", testPainting}, {"seleções", testSelections}, {"mover", testMove},
-        {"área de transferência", testClipboard}, {"sessões vivas", testLive}, {"camadas", testLayers}, {"efeitos", testEffects}, {"arquivos", testFiles}};
+        {"área de transferência", testClipboard}, {"sessões vivas", testLive}, {"camadas", testLayers}, {"efeitos", testEffects}, {"arquivos", testFiles},
+        {"comandos", testCommands}, {"linha de comando", testCli}, {"miniaturas", testStrip}, {"macros", testMacros}};
     for (auto &t : ts) { const int f = fails, n = total; t.f(); printf("%-24s %d verificações, %d falhas\n", t.n, total - n, fails - f); fflush(stdout); }
     testUi(shots);
     if (args.contains("bench")) bench();

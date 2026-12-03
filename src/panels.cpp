@@ -815,7 +815,7 @@ void ImageStrip::paintEvent(QPaintEvent *) {
             p.setPen(QColor(224, 110, 20));
             p.drawText(QRect(r.x() + 3, r.y(), 16, 22), Qt::AlignCenter, "*");
         }
-        if (i == hover_ || i == cur_) {
+        if ((i == hover_ || i == cur_) && dropAt_ < 0) {
             p.setBrush(QColor(220, 60, 50));
             p.setPen(Qt::NoPen);
             const QRect c = closeRect(i);
@@ -825,20 +825,62 @@ void ImageStrip::paintEvent(QPaintEvent *) {
             p.drawLine(c.right() - 3, c.y() + 4, c.x() + 4, c.bottom() - 3);
         }
     }
+    if (dropAt_ >= 0) { // marca onde a miniatura arrastada vai entrar
+        const int x = dropAt_ * 62 - scroll_ - 1;
+        p.fillRect(QRect(x - 1, 2, 3, 48), palette().color(QPalette::Highlight));
+    }
+}
+int ImageStrip::dropIndex(QPoint p) const {
+    return qBound(0, (p.x() + scroll_ + 31) / 62, int(docs_.size()));
 }
 void ImageStrip::mousePressEvent(QMouseEvent *e) {
+    press_ = -1;
     for (int i = 0; i < docs_.size(); ++i) {
         if (!cell(i).contains(e->position().toPoint())) continue;
         if (e->button() == Qt::MiddleButton || (e->button() == Qt::LeftButton && closeRect(i).contains(e->position().toPoint())))
             emit closeRequested(i);
-        else if (e->button() == Qt::LeftButton) emit chosen(i);
+        else if (e->button() == Qt::LeftButton) {
+            press_ = i;
+            pressPos_ = e->position().toPoint();
+            emit chosen(i);
+        }
         return;
     }
 }
 void ImageStrip::mouseMoveEvent(QMouseEvent *e) {
+    const QPoint pt = e->position().toPoint();
+    if (press_ >= 0 && (e->buttons() & Qt::LeftButton) &&
+        (dropAt_ >= 0 || (pt - pressPos_).manhattanLength() >= QApplication::startDragDistance())) {
+        dropAt_ = dropIndex(pt);
+        if (pt.x() < 10) scroll_ = qMax(0, scroll_ - 8);
+        else if (pt.x() > width() - 10) scroll_ = qBound(0, scroll_ + 8, qMax(0, int(docs_.size()) * 62 - width()));
+        setCursor(Qt::ClosedHandCursor);
+    }
     hover_ = -1;
-    for (int i = 0; i < docs_.size(); ++i) if (cell(i).contains(e->position().toPoint())) hover_ = i;
+    for (int i = 0; i < docs_.size(); ++i) if (cell(i).contains(pt)) hover_ = i;
     update();
+}
+void ImageStrip::mouseReleaseEvent(QMouseEvent *e) {
+    const int from = press_, at = dropAt_ < 0 ? -1 : dropIndex(e->position().toPoint());
+    press_ = dropAt_ = -1;
+    unsetCursor();
+    update();
+    if (from < 0 || at < 0) return;
+    const int to = at > from ? at - 1 : at;
+    if (to != from) emit moveRequested(from, to);
+}
+void ImageStrip::contextMenuEvent(QContextMenuEvent *e) {
+    QMenu m(this);
+    m.addSection("Sort Images");
+    const int cur = App::get()->stripSort;
+    const char *names[] = {"Manual (drag to reorder)", "By Name", "By Folder", "By Date Modified (newest first)", "By Date Modified (oldest first)", "By Size (largest first)"};
+    for (int i = 0; i < 6; ++i) {
+        QAction *a = m.addAction(names[i]);
+        a->setCheckable(true);
+        a->setChecked(i == cur);
+        connect(a, &QAction::triggered, this, [this, i] { emit sortRequested(i); });
+    }
+    m.exec(e->globalPos());
 }
 void ImageStrip::wheelEvent(QWheelEvent *e) {
     scroll_ = qBound(0, scroll_ - e->angleDelta().y() / 2, qMax(0, int(docs_.size()) * 62 - width()));

@@ -23,12 +23,40 @@ paint-debian \- image editor with layers, effects and the paint.net workflow
 .SH SYNOPSIS
 .B paint-debian
 [\fB\-\-new\-instance\fR] [\fIfiles\fR...]
+.br
+.B paint-debian
+(\fB\-c\fR \fIcommand\fR | \fB\-m\fR \fImacro\fR)... (\fB\-o\fR \fIpath\fR | \fB\-\-in\-place\fR) \fIfiles\fR...
 .SH DESCRIPTION
 Opens the given images. If the editor is already running, they open in its window.
+.PP
+With \fB\-c\fR or \fB\-m\fR it edits the files and saves them without opening a window.
+Run \fBpaint-debian \-\-list\-commands\fR for the commands.
 .SH OPTIONS
 .TP
 .B \-\-new\-instance
 Start a separate process instead of reusing the open window.
+.TP
+.BI \-c " command"
+Edit command, e.g. "resize 50%". Repeat it, or separate commands with ";".
+.TP
+.BI \-m " macro"
+Run a saved macro (name) or a macro file, mixed with \fB\-c\fR in order.
+.TP
+.BI \-o " path"
+Output file, or a folder (ends with / or several inputs).
+.TP
+.B \-\-in\-place
+Overwrite the input files.
+.TP
+.BI \-\-save\-option " name=value"
+File option, e.g. quality=90.
+.TP
+.B \-\-list\-commands ", " \-\-list\-effects ", " \-\-list\-macros
+Show the commands, the effects and their parameters, or the saved macros.
+.SH FILES
+.TP
+.I ~/.local/share/paint-debian/macros/*.macro
+Saved macros: text files with one command per line.
 MAN
 # Dependências de bibliotecas calculadas a partir do binário
 mkdir -p build/shlibs/debian

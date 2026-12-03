@@ -130,6 +130,7 @@ void App::load() {
     units = qBound(0, s.value("units", 0).toInt(), 2);
     theme = qBound(0, s.value("theme", 0).toInt(), 2);
     recent = s.value("recent").toStringList();
+    stripSort = qBound(0, s.value("stripSort", 0).toInt(), 5);
     opt.font = s.value("font", QApplication::font().family()).toString();
     opt.fontSize = s.value("fontSize", 12).toDouble();
     opt.brushSize = qBound(1, s.value("brushSize", 2).toInt(), 2000);
@@ -149,6 +150,7 @@ void App::save() {
     s.setValue("units", units);
     s.setValue("theme", theme);
     s.setValue("recent", recent);
+    s.setValue("stripSort", stripSort);
     s.setValue("font", opt.font);
     s.setValue("fontSize", opt.fontSize);
     s.setValue("brushSize", opt.brushSize);

@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas.h"
+#include "commands.h"
 #include "dialogs.h"
 #include "optionsbar.h"
 #include "panels.h"
@@ -10,6 +11,7 @@ public:
     MainWindow();
     void openFiles(const QStringList &paths);
     void newDocument(QSize size, double dpi = 96);
+    const QVector<Document *> &documents() const { return docs_; }
     Document *doc() const { return cur_ >= 0 && cur_ < docs_.size() ? docs_[cur_] : nullptr; }
     Canvas *canvas() const { return view_->canvas; }
     Tool *tool(ToolId id) const { return tools_[int(id)]; }
@@ -18,6 +20,13 @@ public:
     QStringList actionNames() const { return acts_.keys(); }
     void applyEffect(const Effect &fx, const QVariantMap &params);
     void saveWindowState();
+    // Macros
+    bool isRecording() const { return recording_; }
+    void startRecording();
+    bool stopRecording(const QString &name = QString());   // nome vazio = pergunta
+    QStringList recordedLines() const;
+    bool runMacro(const QString &name, Document *d = nullptr, bool quiet = false);
+    void refreshMacros();
 
 protected:
     void closeEvent(QCloseEvent *) override;
@@ -34,11 +43,13 @@ private:
     void updateStatus();
     void addDocument(Document *d);
     void setCurrent(int i);
+    void moveDocument(int from, int to);
+    void sortDocuments();          // aplica App::stripSort (0 = manual, não mexe)
     bool closeDocument(int i);
     bool confirmClose(Document *d);
     bool save(Document *d);
     bool saveAs(Document *d);
-    bool writeDocument(Document *d, QString path, const FileType &t);
+    bool writeDocument(Document *d, QString path, const FileType &t, bool ask);
     void openDialog();
     void printDoc();
     void finish();
@@ -67,6 +78,9 @@ private:
     void layerProps(int index);
     void toggleLayer(int index);
     void effect(const Effect &fx);
+    void record(const QString &line, bool usesColors = false);
+    void recordSelection(Document *d);
+    void dropUndoneSteps(Document *d);
 
     QVector<Document *> docs_;
     int cur_ = -1, untitled_ = 0;
@@ -94,4 +108,14 @@ private:
     QTimer thumbTimer_;
     int anchor_ = 4;
     bool shownOnce_ = false;
+    // Gravação de macro: cada passo guarda a posição do histórico depois dele,
+    // para que desfazer durante a gravação também tire o passo da macro.
+    struct RecStep { QString line; Document *doc; int pos; };
+    QVector<RecStep> rec_;
+    bool recording_ = false, inCommand_ = false;
+    QRgb recPrimary_ = 0, recSecondary_ = 0;
+    bool recColors_ = false;
+    QLabel *stRec_;
+    QMenu *macroMenu_ = nullptr;
+    QVector<QAction *> macroActs_;
 };

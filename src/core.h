@@ -124,6 +124,7 @@ public:
         DocState before, after;   // camadas com img nula usam os patches
         std::vector<Patch> patches;
         qint64 bytes = 0;
+        bool content = true;      // false = só mudou a seleção (não conta como edição)
     };
     const std::vector<Item> &history() const { return items_; }
     int historyPos() const { return pos_; }   // quantos itens estão aplicados
@@ -133,7 +134,8 @@ public:
     void undo() { jumpTo(pos_ - 1); }
     void redo() { jumpTo(pos_ + 1); }
     void jumpTo(int pos);
-    bool isDirty() const { return savedPos_ != pos_; }
+    // Não salvo: algum passo entre o salvamento e a posição atual mudou o conteúdo.
+    bool isDirty() const;
     void markSaved();
     void markUnsaved() { savedPos_ = -1; emit historyChanged(); }
 
@@ -146,6 +148,7 @@ signals:
 
 private:
     void apply(const Item &it, bool forward);
+    bool onlySelection(int a, int b) const;
     void compositeInto(QImage &dst, const QRect &r, QPoint dstOrigin) const;
     int lastId_ = 0;
     std::unique_ptr<DocState> before_;

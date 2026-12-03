@@ -68,6 +68,7 @@ public:
     bool pixelGrid = false, rulers = false, translucent = true;
     int units = 0;                // pixels, polegadas, centímetros
     int theme = 0;                // sistema, claro, escuro
+    int stripSort = 0;            // miniaturas: manual, nome, pasta, data (recentes), data (antigas), tamanho
     bool dark = false;
     QStringList recent;
 
