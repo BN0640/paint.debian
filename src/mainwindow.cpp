@@ -265,9 +265,9 @@ void MainWindow::buildMenus() {
     QAction *aUndo = act(m, "Undo", "undo", "Ctrl+Z", [this] { undo(); });
     QAction *aRedo = act(m, "Redo", "redo", "Ctrl+Y|Ctrl+Shift+Z", [this] { redo(); });
     m->addSeparator();
-    QAction *aCut = act(m, "Cut", "cut", "Ctrl+X", [this] { finish(); copy(false); eraseSelection("Cut", "cut"); });
-    QAction *aCopy = act(m, "Copy", "copy", "Ctrl+C", [this] { copy(false); });
-    act(m, "Copy Merged", "", "Ctrl+Shift+C", [this] { copy(true); });
+    QAction *aCut = act(m, "Cut", "cut", "Ctrl+X", [this] { finish(); copy(false); eraseSelection("Cut", "cut"); record("cut"); });
+    QAction *aCopy = act(m, "Copy", "copy", "Ctrl+C", [this] { copy(false); record("copy"); });
+    act(m, "Copy Merged", "", "Ctrl+Shift+C", [this] { copy(true); record("copy-merged"); });
     QAction *aPaste = act(m, "Paste", "paste", "Ctrl+V", [this] { paste(0); }, false);
     act(m, "Paste into New Layer", "", "Ctrl+Shift+V", [this] { paste(1); });
     act(m, "Paste into New Image", "", "Ctrl+Alt+V", [this] { paste(2); }, false);
@@ -541,7 +541,7 @@ void MainWindow::updateStatus() {
 void MainWindow::addDocument(Document *d) {
     d->setParent(this);
     connect(d, &Document::historyChanged, this, [this, d] {
-        if (recording_) { dropUndoneSteps(d); if (!inCommand_) recordSelection(d); }
+        if (recording_) { dropUndoneSteps(d); if (!inCommand_ && !recordToolLine(d)) recordSelection(d); }
         if (d != doc()) return;
         for (Tool *t : std::as_const(tools_)) t->documentReset();
         updateUi();
@@ -907,6 +907,7 @@ void MainWindow::paste(int where) {
         d->untitledNumber = ++untitled_;
         addDocument(d);
         d->markUnsaved();
+        if (recording_) statusBar()->showMessage("Paste into New Image is not recorded in macros.", 5000);
         return;
     }
     Document *d = doc();
@@ -929,6 +930,7 @@ void MainWindow::paste(int where) {
         at = QPoint(qBound(0, visible.x(), qMax(0, grow.width() - img.width())), qBound(0, visible.y(), qMax(0, grow.height() - img.height())));
     selectTool(ToolId::MovePixels);
     const QSize old = d->s.size;
+    inCommand_ = true; // a colagem é gravada abaixo, com a posição
     beginPaste(tools_[int(ToolId::MovePixels)], img, sel, at, where == 1 ? "Paste into New Layer" : "Paste", [=] {
         if (grow != d->s.size) {
             for (Layer &l : d->s.layers) {
@@ -946,6 +948,9 @@ void MainWindow::paste(int where) {
             d->s.layers.insert(++d->s.active, l);
         }
     });
+    inCommand_ = false;
+    if (grow != old) record(QString("canvas-size %1 %2 anchor=top-left background=%3").arg(grow.width()).arg(grow.height()).arg(colorArg(App::get()->secondary)));
+    record(QString("%1 %2 %3").arg(where == 1 ? "paste-layer" : "paste").arg(at.x()).arg(at.y()));
     if (old != d->s.size) emit d->sizeChanged();
     d->structure();
     c->setFocus();
@@ -1222,7 +1227,7 @@ void MainWindow::startRecording() {
     stRec_->setText("● REC");
     stRec_->show();
     refreshMacros();
-    statusBar()->showMessage("Recording: menu commands, adjustments, effects and rectangular selections are recorded. Brush strokes are not.", 8000);
+    statusBar()->showMessage("Recording: menu commands, adjustments, effects, copy and paste, moves and rectangular selections are recorded. Brush strokes are not.", 8000);
 }
 
 QStringList MainWindow::recordedLines() const {
@@ -1239,7 +1244,7 @@ bool MainWindow::stopRecording(const QString &given) {
     const QStringList lines = recordedLines();
     rec_.clear();
     if (lines.isEmpty()) {
-        if (given.isEmpty()) showMessage(this, QMessageBox::Information, "Record Macro", "Nothing was recorded.\n\nMacros record menu commands, adjustments, effects and rectangular selections.");
+        if (given.isEmpty()) showMessage(this, QMessageBox::Information, "Record Macro", "Nothing was recorded.\n\nMacros record menu commands, adjustments, effects, copy and paste, moves and rectangular selections.");
         return false;
     }
     QString name = given;
@@ -1286,6 +1291,34 @@ void MainWindow::recordSelection(Document *d) {
     else if (selectionRect(d->s.sel, &r))
         rec_ << RecStep{QString("select %1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()), d, d->historyPos()};
     else statusBar()->showMessage("Only rectangular selections are recorded in macros.", 5000);
+}
+
+// Passo registrado por uma ferramenta que sabe dizer o comando equivalente
+// (mover pixels ou seleção). Devolve true se tratou o passo.
+bool MainWindow::recordToolLine(Document *d) {
+    if (d != doc() || d->historyPos() == 0 || d->historyPos() != int(d->history().size())) return false;
+    const QString line = tools_[int(toolId_)]->macroLine();
+    if (line.isEmpty()) return false;
+    const int pos = d->historyPos();
+    if (line == "!") {
+        statusBar()->showMessage("Rotating or resizing with the Move tools is not recorded in macros.", 6000);
+        return true;
+    }
+    const QStringList w = line.split(' ');
+    if (w[0] == "paste-offset" || w[0] == "paste-again") {
+        // Pixels colados e depois arrastados: a colagem gravada passa a ser na posição final.
+        for (int i = int(rec_.size()) - 1; i >= 0; --i) {
+            QStringList p = rec_[i].line.split(' ');
+            if (rec_[i].doc != d || (p[0] != "paste" && p[0] != "paste-layer") || p.size() < 3) continue;
+            const QPoint at(p[1].toInt() + w[1].toInt(), p[2].toInt() + w[2].toInt());
+            if (w[0] == "paste-offset") { p[1] = QString::number(at.x()); p[2] = QString::number(at.y()); rec_[i].line = p.join(' '); }
+            else rec_ << RecStep{QString("paste %1 %2").arg(at.x()).arg(at.y()), d, pos}; // Ctrl: mais uma cópia
+            return true;
+        }
+        return true;
+    }
+    rec_ << RecStep{line, d, pos};
+    return true;
 }
 
 void MainWindow::dropUndoneSteps(Document *d) {

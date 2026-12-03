@@ -45,6 +45,9 @@ public:
     virtual bool canRedoStep() const { return false; }
     virtual void optionsChanged() {}
     virtual void documentReset() {}   // histórico/documento mudou por fora
+    // Enquanto registra o passo no histórico: o comando de macro equivalente
+    // ("!" = não dá para gravar; vazio = nada a dizer).
+    virtual QString macroLine() const { return {}; }
 
 signals:
     void pendingChanged();

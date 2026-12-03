@@ -1,7 +1,7 @@
 # paint.debian: build sem cmake/qmake. Usa o Qt6 do sistema (qt6-base-dev) ou,
 # se ele não estiver instalado, os cabeçalhos extraídos em .build-deps
 # (veja tools/fetch-build-deps.sh).
-VERSION  := 1.1.0
+VERSION  := 1.1.1
 ARCH     := $(shell dpkg --print-architecture)
 TRIPLET  := $(shell gcc -print-multiarch)
 LIBDIR   := /usr/lib/$(TRIPLET)

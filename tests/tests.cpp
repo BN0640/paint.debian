@@ -1047,6 +1047,47 @@ static void testMacros() {
     closeFiles({a, b});
 }
 
+// Copiar, colar e mover também entram na macro, com a posição final.
+static void testMacroClipboard() {
+    QTemporaryDir dir;
+    const QString a = dir.filePath("c1.png"), b = dir.filePath("c2.png");
+    photo({200, 150}).save(a);
+    photo({200, 150}).save(b);
+    W->openFiles({a});
+    W->canvas()->setZoom(1);
+    W->canvas()->fitWindow();
+    W->canvas()->setZoom(1);
+    W->startRecording();
+    W->selectTool(ToolId::RectSelect);
+    drag({20, 20}, {80, 60});
+    act("Copy");
+    act("Paste");
+    drag({50, 40}, {80, 60});           // arrasta o que foi colado
+    W->selectTool(ToolId::RectSelect);  // conclui
+    act("Paste into New Layer");
+    drag({50, 40}, {60, 45});
+    W->selectTool(ToolId::RectSelect);
+    drag({100, 90}, {140, 120});
+    W->selectTool(ToolId::MovePixels);
+    drag({110, 100}, {105, 110});       // move os pixels selecionados
+    W->selectTool(ToolId::MoveSelection);
+    drag({110, 110}, {130, 100});       // move só o contorno
+    W->selectTool(ToolId::RectSelect);
+    act("Cut");
+    const QStringList lines = W->recordedLines();
+    const QStringList want{"select 20 20 60 40", "copy", "paste 50 40", "paste-layer 30 25", "select 100 90 40 30",
+                           "move-pixels -5 10", "move-selection 20 -10", "cut"};
+    CHECK(lines == want);
+    if (lines != want) printf("  gravado: %s\n", qPrintable(lines.join(" | ")));
+    const QImage expected = snap();
+    const int layers = int(D()->s.layers.size());
+    CHECK(W->stopRecording("Clip"));
+    W->openFiles({b});
+    CHECK(W->runMacro("Clip"));
+    CHECK(int(D()->s.layers.size()) == layers && snap() == expected);
+    closeFiles({a, b});
+}
+
 static void testStartup() {
     QTemporaryDir dir;
     const QString a = dir.filePath("um é.png"), b = dir.filePath("dois.jpg");
@@ -1241,7 +1282,7 @@ int main(int argc, char **argv) {
     const QString shots = args.size() > 1 && args[1] != "bench" ? args[1] : QString();
     struct { const char *n; void (*f)(); } ts[] = {{"início e diálogos", testStartup}, {"bloqueio por diálogo", testModal}, {"núcleo", testCore}, {"pintura", testPainting}, {"seleções", testSelections}, {"mover", testMove},
         {"área de transferência", testClipboard}, {"sessões vivas", testLive}, {"camadas", testLayers}, {"efeitos", testEffects}, {"arquivos", testFiles},
-        {"comandos", testCommands}, {"linha de comando", testCli}, {"miniaturas", testStrip}, {"macros", testMacros}};
+        {"comandos", testCommands}, {"linha de comando", testCli}, {"miniaturas", testStrip}, {"macros", testMacros}, {"macros: copiar e colar", testMacroClipboard}};
     for (auto &t : ts) { const int f = fails, n = total; t.f(); printf("%-24s %d verificações, %d falhas\n", t.n, total - n, fails - f); fflush(stdout); }
     testUi(shots);
     if (args.contains("bench")) bench();

@@ -590,6 +590,38 @@ bool runCommand(Document *d, const QString &line, CommandCtx &ctx, QString *err)
         QPainterPath p;
         p.addRect(QRect(at, img.size()));
         d->s.sel = Selection::fromPath(p, false, d->rect());
+    } else if (cmd == "move-pixels" || cmd == "move-selection") {
+        int dx, dy;
+        if (pos.size() < 3 || !parseInt(pos[1], &dx) || !parseInt(pos[2], &dy)) { *err = cmd + " takes DX DY, e.g. " + cmd + " 20 -10"; return false; }
+        Selection s = d->s.sel;
+        if (cmd == "move-selection") {
+            if (s.isEmpty()) { *err = "move-selection needs a selection"; return false; }
+            d->s.sel = s.translated(QPoint(dx, dy));
+        } else {
+            bool copy = false, ok = true;
+            if (kv.contains("copy")) copy = parseBool(kv["copy"], &ok);
+            if (!ok) { *err = "copy must be true or false"; return false; }
+            if (s.isEmpty()) { // sem seleção, move a camada inteira
+                QPainterPath p;
+                p.addRect(d->rect());
+                s = Selection::fromPath(p, false);
+            }
+            // Como a ferramenta Move Selected Pixels: levanta os pixels e deixa um buraco.
+            QImage &img = d->layer().img;
+            const QRect r = s.bounds & img.rect();
+            QImage px = newImage(s.bounds.size(), kTransparent);
+            for (int y = r.top(); y <= r.bottom(); ++y) {
+                QRgb *h = reinterpret_cast<QRgb *>(img.scanLine(y));
+                QRgb *o = reinterpret_cast<QRgb *>(px.scanLine(y - s.bounds.y())) - s.bounds.x();
+                for (int x = r.left(); x <= r.right(); ++x) {
+                    const int up = div255(qAlpha(h[x]) * s.at(x, y)), rest = qAlpha(h[x]) - up;
+                    if (up) o[x] = (h[x] & 0xFFFFFF) | uint(up) << 24;
+                    if (!copy) h[x] = rest ? (h[x] & 0xFFFFFF) | uint(rest) << 24 : kTransparent;
+                }
+            }
+            blendImage(img, px, s.bounds.topLeft() + QPoint(dx, dy));
+            d->s.sel = s.translated(QPoint(dx, dy));
+        }
     } else if (cmd == "layer-import") {
         if (pos.size() < 2) { *err = "layer-import takes a file: layer-import logo.png [X Y]"; return false; }
         DocState st;
@@ -693,6 +725,8 @@ QString commandsHelp() {
         "  canvas-size W H | canvas-size 120%   [anchor=center|top-left|top|...|bottom-right] [background=#RRGGBB] [dpi=N]\n"
         "  crop X Y W H              crop to a rectangle\n"
         "  crop                      crop to the current selection\n"
+        "  move-pixels DX DY [copy=true]   move the selected pixels (or the whole layer), leaving a hole unless copy=true\n"
+        "  move-selection DX DY      move only the selection outline\n"
         "  rotate 90|180|270|-90     rotate the image clockwise\n"
         "  flip horizontal|vertical\n"
         "  flatten\n"

@@ -80,6 +80,7 @@ private:
     void effect(const Effect &fx);
     void record(const QString &line, bool usesColors = false);
     void recordSelection(Document *d);
+    bool recordToolLine(Document *d);
     void dropUndoneSteps(Document *d);
 
     QVector<Document *> docs_;

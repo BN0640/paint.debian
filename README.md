@@ -38,7 +38,7 @@ Ele aparece no menu de aplicativos como **paint.debian**. Para remover: `sudo ap
 - **13 ajustes e 40 efeitos**, com prévia ao vivo na imagem, limitada à seleção.
 - **Janelas flutuantes** Tools, History, Layers e Colors (F5 a F8), que grudam nas bordas e guardam a posição.
 - **Várias imagens abertas**, com miniaturas no topo. Arraste uma miniatura para reordenar, ou clique com o botão direito para ordenar por nome, pasta, data ou tamanho. Abrir um arquivo reaproveita a janela que já está aberta.
-- **Macros:** **Macros > Record Macro** (Ctrl+Alt+R) grava comandos de menu, ajustes, efeitos, propriedades de camada e seleções retangulares. Cada macro salva vira um item do menu com atalho Ctrl+Alt+1 a 9 e um único passo no histórico.
+- **Macros:** **Macros > Record Macro** (Ctrl+Alt+R) grava comandos de menu, ajustes, efeitos, propriedades de camada, copiar e colar (na posição final, depois de arrastar), mover pixels ou a seleção, e seleções retangulares. Cada macro salva vira um item do menu com atalho Ctrl+Alt+1 a 9 e um único passo no histórico.
 - **Ctrl+S sem perguntas:** grava por cima com as últimas opções do formato. As opções (qualidade do JPEG etc.) aparecem só no **Save As**.
 - **Só seleções não contam como edição:** selecionar, inverter ou tirar a seleção não marca a imagem como não salva.
 - **Temas** claro e escuro, réguas, grade de pixels e unidades em px, in e cm.

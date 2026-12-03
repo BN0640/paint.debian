@@ -593,6 +593,12 @@ public:
     using LiveTool::LiveTool;
     bool isPixels() const { return id == ToolId::MovePixels; }
     QString commitName() const override { return info().name; }
+    QString macroLine() const override { return line_; }
+    void finish() override {
+        if (live_) line_ = describe();
+        LiveTool::finish();
+        line_.clear();
+    }
 
     void armPaste(const QImage &base, const QImage &pixels, const Selection &sel) {
         armed_ = true;
@@ -697,6 +703,8 @@ protected:
         if (base_.cacheKey() != st.base.cacheKey()) { dirty_ = doc_->rect(); base_ = st.base; }
     }
     void begin(bool copy) {
+        if (!live_) { sessArmed_ = armed_; sessCopy_ = copy && isPixels(); sessComplex_ = false; }
+        else if (copy && isPixels()) sessComplex_ = true; // várias cópias numa sessão
         if (live_) {
             pushStep();
             if (copy && isPixels()) { base_ = doc_->layer().img; base_.detach(); }
@@ -792,6 +800,17 @@ protected:
     bool keepResult() const override { return true; }
 
 private:
+    // Só deslocamentos inteiros viram comando; girar ou redimensionar, não.
+    QString describe() const {
+        if (sessComplex_ || xf_.type() > QTransform::TxTranslate) return "!";
+        const int dx = qRound(xf_.dx()), dy = qRound(xf_.dy());
+        if (!dx && !dy) return {};
+        if (!isPixels()) return QString("move-selection %1 %2").arg(dx).arg(dy);
+        if (sessArmed_) return QString("%1 %2 %3").arg(sessCopy_ ? "paste-again" : "paste-offset").arg(dx).arg(dy);
+        return QString("move-pixels %1 %2%3").arg(dx).arg(dy).arg(sessCopy_ ? " copy=true" : "");
+    }
+    QString line_;
+    bool sessArmed_ = false, sessCopy_ = false, sessComplex_ = false;
     QRect box() const { return (live_ || armed_ || dragging_) ? baseSel_.bounds : doc()->s.sel.bounds; }
     QPointF mapView(QPointF p) const { return c->toView(live_ || armed_ || dragging_ ? xf_.map(p) : p); }
     QVector<QPointF> handles() const {
