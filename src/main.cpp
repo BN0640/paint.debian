@@ -83,6 +83,11 @@ int main(int argc, char **argv) {
         for (const char *f : batchFlags)
             if (!strcmp(argv[i], f) || (strncmp(argv[i], f, strlen(f)) == 0 && argv[i][strlen(f)] == '=' && f[1] == '-')) batch = true;
     if (batch && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Na linha de comando, só os nossos erros aparecem: avisos internos do Qt
+    // (por exemplo, sobre o locale não ser UTF-8) ficam de fora.
+    if (batch) qInstallMessageHandler([](QtMsgType t, const QMessageLogContext &, const QString &m) {
+        if (t == QtCriticalMsg || t == QtFatalMsg) fprintf(stderr, "%s\n", qPrintable(m));
+    });
     QApplication app(argc, argv);
     QApplication::setOrganizationName("paint-debian");
     QApplication::setApplicationName("paint-debian");
